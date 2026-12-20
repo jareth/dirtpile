@@ -373,11 +373,12 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   `test_page_data.py` (both page formats, malformed pages), `test_history.py`,
   `test_crawl.py` (queue state, every recrawl trigger, every command with a fake fetcher,
   Ctrl+C keeping progress, the lock, a corrupt state file, unreadable raw files, site
-  failures vs. bugs), `test_build.py` (each build stage on its own, normalising, related artists, the site files,
-  deterministic builds, links, an empty build, unreadable raw files), `test_deploy.py` (dist/ layout, the publishing and privacy
+  failures vs. bugs, each recrawl trigger and saving one artist on their own),
+  `test_build.py` (each build stage on its own, normalising, related artists, the site
+  files, deterministic builds, links, an empty build, unreadable raw files),
+  `test_common.py` (the shared helpers), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
-  `--dist`, the CSP), `test_common.py` (the shared helpers), `test_report.py` and
-  `test_scrape_sample.py`.
+  `--dist`, the CSP), `test_report.py` and `test_scrape_sample.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with
   the start box open, explore, explore filtered, explore with no results, an artist, an
   artist with a very long name, a linked-only artist) at desktop (1280px) and mobile
@@ -584,7 +585,9 @@ snapshots keep a trimmed version) and `data/raw/history/<slug>.json` (fetch hist
 
 ### Recrawls and history
 `crawl.py artists` plans recrawls at the start of each run (`plan_recrawls`, about 5s
-for 6,000 artists, offline). It does triggered recrawls first, then new artists (including
+for 6,000 artists, offline). Each trigger is its own function yielding
+`(slug, reason, triggered)` (`homepage_triggers`, `played_triggers`, `reviewed_triggers`,
+`age_triggers`), merged by `due_recrawls` (20 Dec, review K3). It does triggered recrawls first, then new artists (including
 ones found during the run, so `--max-hours` rather than the start queue sets the run length), then
 age refreshes. A trigger only fires on evidence newer than our saved copy, so it clears
 once the artist is refetched:

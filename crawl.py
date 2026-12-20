@@ -48,8 +48,10 @@ Output (raw, as the site provides it; see readme.md):
     data/state/crawl.json                         queues, 404s and failures (rebuildable)
 """
 import argparse
+import collections
 import datetime as dt
 import gzip
+import itertools
 import json
 import os
 import re
@@ -424,59 +426,44 @@ def artist_summaries(state):
     return out
 
 
-def plan_recrawls(state, verbose=True):
-    """Work out which saved artists are due a refetch, from the raw files alone.
+# Each trigger yields (slug, reason, triggered) for saved artists due a refetch: what the
+# raw files show that's newer than our copy. `arts` is artist_summaries(). Triggered
+# reasons put an artist at the front of the queue; age alone doesn't (review K3).
 
-    Triggers only fire on evidence newer than our saved copy, so once an artist is
-    refetched its triggers clear:
-      upload    a homepage snapshot taken after our fetch lists a track we don't know
-      review    a homepage review of their track, posted after our fetch, that we don't have
-      popular   their track is popular / track of the day, and our copy is over a week old
-      played    a track title we don't know was first played after our fetch
-      reviewed  another artist's page shows a review of their track posted after our fetch
-      age       no fetch for a while; how long depends on how active they are
-    Also puts 404'd slugs back in the queue after MISSING_RECHECK_DAYS.
-    """
-    now = dt.datetime.now(dt.timezone.utc)
-    t0 = time.monotonic()
-    arts = artist_summaries(state)
-    due = {}
+def newer(arts, slug, when):
+    """`when` is after our copy of the artist was fetched."""
+    a = arts.get(slug)
+    return bool(a and when and (a["crawledAt"] is None or when > a["crawledAt"]))
 
-    def flag(slug, reason, triggered=True):
-        a = arts.get(slug)
-        if not a or a["gone"]:
-            return
-        d = due.setdefault(slug, {"reasons": set(), "triggered": False})
-        d["reasons"].add(reason)
-        d["triggered"] |= triggered
 
-    def newer(slug, when):
-        a = arts.get(slug)
-        return a and when and (a["crawledAt"] is None or when > a["crawledAt"])
-
-    # Homepage snapshots
-    for p, snap in iter_raw(state.raw / "homepage"):
+def homepage_triggers(arts, snapshots):
+    """upload: a snapshot taken after our fetch lists a track we don't know.
+    popular: their track is popular or track of the day, and our copy is over a week old.
+    review: a homepage review of their track, posted after our fetch, that we don't have."""
+    for snap in snapshots:
         taken = parse_time(snap.get("crawledAt"))
         ts = snap.get("tracksShowcase") or {}
         for t in ts.get("discoverTracks") or []:
             slug = (t.get("artist") or {}).get("slug")
-            if newer(slug, taken) and t.get("id") not in arts[slug]["known"]["tracks"]:
-                flag(slug, "upload")
+            if newer(arts, slug, taken) and t.get("id") not in arts[slug]["known"]["tracks"]:
+                yield slug, "upload", True
         totd = ts.get("trackOfTheDay")
         for t in (ts.get("popularTracks") or []) + ([totd] if isinstance(totd, dict) else []):
             slug = (t.get("artist") or {}).get("slug")
             a = arts.get(slug)
             if a and taken and (a["crawledAt"] is None or
                                 taken - a["crawledAt"] > dt.timedelta(days=POPULAR_REFRESH_DAYS)):
-                flag(slug, "popular")
+                yield slug, "popular", True
         for r in (snap.get("reviewsShowcase") or {}).get("reviews") or []:
             slug = ((r.get("track") or {}).get("artist") or {}).get("slug")
-            if newer(slug, parse_time(r.get("reviewedOn"))) and r.get("id") not in arts[slug]["known"]["reviews"]:
-                flag(slug, "review")
+            if newer(arts, slug, parse_time(r.get("reviewedOn"))) and r.get("id") not in arts[slug]["known"]["reviews"]:
+                yield slug, "review", True
 
-    # Episode tracklists: the first time each unknown title was played
+
+def played_triggers(arts, episodes):
+    """played: a track title we don't know was first played after our fetch."""
     first_play = {}
-    for p, ep in iter_raw(state.raw / "episodes"):
+    for ep in episodes:
         doc = (ep.get("data") or {}).get("documentProps") or {}
         tl = doc.get("tracklistPrepared") or {}
         when = parse_time(tl.get("from") or (doc.get("datelinePrepared") or {}).get("publishedDate"))
@@ -490,32 +477,48 @@ def plan_recrawls(state, verbose=True):
                 if key not in first_play or when < first_play[key]:
                     first_play[key] = when
     for (slug, _), when in first_play.items():
-        if newer(slug, when):
-            flag(slug, "played")
+        if newer(arts, slug, when):
+            yield slug, "played", True
 
-    # Reviews artists wrote, seen on their pages: is the reviewed artist's copy older?
+
+def reviewed_triggers(arts):
+    """reviewed: another artist's page shows a review of their track, posted after our
+    fetch, that we don't have."""
     for slug, a in arts.items():
         for r in (a["reviewsByUser"] or {}).get("reviews") or []:
             other = ((r.get("track") or {}).get("artist") or {}).get("slug")
-            if other and other != slug and newer(other, parse_time(r.get("reviewedOn"))) \
+            if other and other != slug and newer(arts, other, parse_time(r.get("reviewedOn"))) \
                     and r.get("id") not in arts[other]["known"]["reviews"]:
-                flag(other, "reviewed")
+                yield other, "reviewed", True
 
-    # Age-based refresh
+
+def age_triggers(arts, now):
+    """age: no fetch for a while; how long depends on how recently they were active."""
     for slug, a in arts.items():
         if a["crawledAt"] is None:
             continue
         idle = (now - a["active"]).days if a["active"] else None
         every = next((m for n, m in REFRESH_TIERS if idle is not None and idle <= n), REFRESH_DORMANT_DAYS)
         if (now - a["crawledAt"]).days >= every:
-            flag(slug, "age", triggered=False)
+            yield slug, "age", False
 
-    old = state.recrawl
-    state.recrawl = {slug: {"since": (old.get(slug) or {}).get("since") or now_iso(),
-                            "reasons": sorted(d["reasons"]), "triggered": d["triggered"]}
-                     for slug, d in sorted(due.items())}
 
-    # 404'd artists get another try after a while
+def due_recrawls(arts, triggers):
+    """Merge the triggers: slug -> {reasons, triggered}, leaving out artists we haven't
+    saved and artists whose page has gone."""
+    due = {}
+    for slug, reason, triggered in triggers:
+        a = arts.get(slug)
+        if not a or a["gone"]:
+            continue
+        d = due.setdefault(slug, {"reasons": set(), "triggered": False})
+        d["reasons"].add(reason)
+        d["triggered"] |= triggered
+    return due
+
+
+def recheck_missing(state, now):
+    """Put 404'd artists back in the queue once MISSING_RECHECK_DAYS have passed."""
     rechecked = 0
     for slug, when in list(state.missing.items()):
         w = parse_time(when)
@@ -523,13 +526,31 @@ def plan_recrawls(state, verbose=True):
             state.missing.pop(slug)
             state.queue.setdefault(slug, {"found": now_iso(), "via": "recheck-404"})
             rechecked += 1
+    return rechecked
+
+
+def plan_recrawls(state, verbose=True):
+    """Work out which saved artists are due a refetch, from the raw files alone, and
+    save the plan in the state. Triggers only fire on evidence newer than our saved
+    copy, so once an artist is refetched its triggers clear (see the *_triggers above).
+    Also puts 404'd slugs back in the queue after MISSING_RECHECK_DAYS."""
+    now = dt.datetime.now(dt.timezone.utc)
+    t0 = time.monotonic()
+    arts = artist_summaries(state)
+    snapshots = (snap for _, snap in iter_raw(state.raw / "homepage"))
+    episodes = (ep for _, ep in iter_raw(state.raw / "episodes"))
+    due = due_recrawls(arts, itertools.chain(
+        homepage_triggers(arts, snapshots), played_triggers(arts, episodes),
+        reviewed_triggers(arts), age_triggers(arts, now)))
+    old = state.recrawl
+    state.recrawl = {slug: {"since": (old.get(slug) or {}).get("since") or now_iso(),
+                            "reasons": sorted(d["reasons"]), "triggered": d["triggered"]}
+                     for slug, d in sorted(due.items())}
+    rechecked = recheck_missing(state, now)
     state.save()
 
     if verbose:
-        counts = {}
-        for d in state.recrawl.values():
-            for r in d["reasons"]:
-                counts[r] = counts.get(r, 0) + 1
+        counts = collections.Counter(r for d in state.recrawl.values() for r in d["reasons"])
         trig = sum(1 for d in state.recrawl.values() if d["triggered"])
         print(f"Recrawls due: {len(state.recrawl)} ({trig} triggered, {len(state.recrawl) - trig} age only) "
               f"from {len(arts)} saved artists; " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
@@ -565,6 +586,33 @@ def artist_worklist(state, mode):
             if s not in tried:
                 tried.add(s)
                 yield s, "recrawl"
+
+
+def save_artist(state, slug, url, html, old):
+    """Save a fetched artist page: the raw record, a history entry for what the new copy
+    no longer shows (when it replaces `old`), and the artists it links to queued.
+    Returns how many were queued. PageFormatError if the page isn't the artist's."""
+    props, meta = extract_artist(html, slug)
+    new = {"crawledAt": now_iso(), "url": url, **meta, "pageProps": clean_page_props(props)}
+    history.record_fetch(state.raw, slug, old, new)  # before overwriting `old`
+    write_json(state.artist_path(slug), new)
+    for done in (state.queue, state.recrawl, state.failed):
+        done.pop(slug, None)
+    added = state.enqueue(artist_slugs(props) - {slug}, f"artist:{slug}")
+    state.save()
+    return added
+
+
+def record_missing_artist(state, slug, old):
+    """The artist's page is a 404. A saved artist keeps its record, with the 404 in its
+    history (the build leaves it out); one never saved is noted as missing."""
+    state.queue.pop(slug, None)
+    state.recrawl.pop(slug, None)
+    if old:
+        history.record_gone(state.raw, slug, old)
+    else:
+        state.missing[slug] = now_iso()
+    state.save()
 
 
 def cmd_artists(state, fetcher, args):
@@ -605,25 +653,11 @@ def cmd_artists(state, fetcher, args):
         try:
             html = fetcher.get(url)
             if html is None:
-                state.queue.pop(slug, None)
-                state.recrawl.pop(slug, None)
-                if old:
-                    history.record_gone(state.raw, slug, old)  # keep the record; build skips it
-                else:
-                    state.missing[slug] = now_iso()
-                state.save()
+                record_missing_artist(state, slug, old)
                 batch.ok()
                 print(f"{label}: 404{' (page removed; noted in history)' if old else ''}", flush=True)
                 continue
-            props, meta = extract_artist(html, slug)
-            new = {"crawledAt": now_iso(), "url": url, **meta, "pageProps": clean_page_props(props)}
-            history.record_fetch(state.raw, slug, old, new)  # before overwriting `old`
-            write_json(path, new)
-            state.queue.pop(slug, None)
-            state.recrawl.pop(slug, None)
-            state.failed.pop(slug, None)
-            added = state.enqueue(artist_slugs(props) - {slug}, f"artist:{slug}")
-            state.save()
+            added = save_artist(state, slug, url, html, old)
             batch.ok()
             if old:
                 refreshed += 1

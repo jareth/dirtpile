@@ -676,6 +676,106 @@ class RunLimitsTest(CrawlCase):
             self.assertTrue(check(), command)
 
 
+class TriggerTest(unittest.TestCase):
+    """Each recrawl trigger on its own (review K3), on hand-made artist summaries."""
+    NOW = dt.datetime(2026, 12, 20, tzinfo=dt.timezone.utc)
+
+    def art(self, crawled_days_ago=30, active_days_ago=None, tracks=(), titles=(), reviews=(), by_user=None,
+            gone=False):
+        d = lambda n: self.NOW - dt.timedelta(days=n) if n is not None else None
+        return {"crawledAt": d(crawled_days_ago), "active": d(active_days_ago), "gone": gone,
+                "known": {"tracks": set(tracks), "titles": set(titles), "reviews": set(reviews)},
+                "reviewsByUser": by_user}
+
+    def day(self, n):
+        return (self.NOW - dt.timedelta(days=n)).isoformat()
+
+    def test_homepage(self):
+        arts = {"a": self.art(tracks={"t-old"}, reviews={"r-old"}), "b": self.art(crawled_days_ago=3)}
+        snap = {"crawledAt": self.day(1), "tracksShowcase": {
+            "discoverTracks": [{"id": "t-old", "artist": {"slug": "a"}}, {"id": "t-new", "artist": {"slug": "a"}}],
+            "popularTracks": [{"id": "x", "artist": {"slug": "b"}}],  # our copy of b is only 2 days older
+            "trackOfTheDay": {"id": "y", "artist": {"slug": "a"}}},
+            "reviewsShowcase": {"reviews": [
+                {"id": "r-old", "reviewedOn": self.day(2), "track": {"artist": {"slug": "a"}}},
+                {"id": "r-new", "reviewedOn": self.day(2), "track": {"artist": {"slug": "a"}}},
+                {"id": "r-before", "reviewedOn": self.day(40), "track": {"artist": {"slug": "a"}}}]}}
+        self.assertEqual(sorted(crawl.homepage_triggers(arts, [snap])),
+                         [("a", "popular", True), ("a", "review", True), ("a", "upload", True)])
+        old_snap = dict(snap, crawledAt=self.day(40))  # taken before our fetch: nothing new
+        self.assertNotIn(("a", "upload", True), list(crawl.homepage_triggers(arts, [old_snap])))
+
+    def test_played_uses_the_first_play_of_a_title(self):
+        arts = {"a": self.art(titles={"knownsong"})}
+        url = "https://www.abc.net.au/triplejunearthed/artist/a"
+        ep = lambda days, title: {"data": {"documentProps": {"tracklistPrepared": {
+            "from": self.day(days), "items": [{"title": title, "unearthedUrl": url}]}}}}
+        self.assertEqual(list(crawl.played_triggers(arts, [ep(5, "Known Song"), ep(5, "New Song")])),
+                         [("a", "played", True)])
+        # First played before our fetch, again after: we'd have seen it then.
+        self.assertEqual(list(crawl.played_triggers(arts, [ep(60, "Old Song"), ep(5, "Old Song")])), [])
+
+    def test_reviewed(self):
+        by_user = {"reviews": [{"id": "r1", "reviewedOn": self.day(5), "track": {"artist": {"slug": "b"}}},
+                               {"id": "r2", "reviewedOn": self.day(5), "track": {"artist": {"slug": "c"}}},
+                               {"id": "r3", "reviewedOn": self.day(5), "track": {"artist": {"slug": "a"}}}]}
+        arts = {"a": self.art(by_user=by_user), "b": self.art(), "c": self.art(reviews={"r2"})}
+        self.assertEqual(list(crawl.reviewed_triggers(arts)), [("b", "reviewed", True)])
+
+    def test_age_depends_on_activity(self):
+        arts = {"busy": self.art(crawled_days_ago=30, active_days_ago=10),      # every 28 days
+                "quiet": self.art(crawled_days_ago=30, active_days_ago=100),    # every 75
+                "dormant": self.art(crawled_days_ago=364, active_days_ago=900),  # yearly
+                "never": self.art(crawled_days_ago=None)}
+        self.assertEqual(list(crawl.age_triggers(arts, self.NOW)), [("busy", "age", False)])
+
+    def test_due_merges_and_skips_gone_or_unsaved(self):
+        arts = {"a": self.art(), "gone": self.art(gone=True)}
+        due = crawl.due_recrawls(arts, [("a", "age", False), ("a", "played", True), ("gone", "upload", True),
+                                        ("unsaved", "reviewed", True)])
+        self.assertEqual(due, {"a": {"reasons": {"age", "played"}, "triggered": True}})
+
+    def test_recheck_missing(self):
+        state = mock.Mock(missing={"old": self.day(400), "recent": self.day(10), "https://x/ep/1": self.day(400)},
+                          queue={})
+        self.assertEqual(crawl.recheck_missing(state, self.NOW), 1)
+        self.assertEqual(set(state.missing), {"recent", "https://x/ep/1"})  # episode URLs stay
+        self.assertEqual(state.queue["old"]["via"], "recheck-404")
+
+
+class SaveArtistTest(CrawlCase):
+    """Saving one fetched artist, apart from the loop around it (review K3)."""
+
+    def test_new_artist(self):
+        self.state.queue = {"new-act": {}}
+        self.state.failed = {"new-act": {"count": 1}}
+        page = next_data_page({"profile": {"slug": "new-act", "tracks": []},
+                               "reviewsByUser": {"reviews": [{"track": {"artist": {"slug": "linked-act"}}}]}})
+        added = crawl.save_artist(self.state, "new-act", crawl.ARTIST_URL.format(slug="new-act"), page, None)
+        self.assertEqual(added, 1)
+        self.assertEqual(set(self.state.queue), {"linked-act"})
+        self.assertEqual(self.state.failed, {})
+        self.assertTrue((self.raw / "artists" / "new-act.json").exists())
+        self.assertEqual(history.load_history(self.raw, "new-act")["fetches"][0]["status"], 200)
+
+    def test_wrong_page_saves_nothing(self):
+        self.state.queue = {"new-act": {}}
+        with self.assertRaises(crawl.PageFormatError):
+            crawl.save_artist(self.state, "new-act", "u", next_data_page({"profile": {"slug": "other"}}), None)
+        self.assertEqual(set(self.state.queue), {"new-act"})
+        self.assertFalse((self.raw / "artists").exists())
+
+    def test_missing_artist(self):
+        old = self.save_artist("was-here", 10)
+        self.state.queue = {"never-here": {}}
+        self.state.recrawl = {"was-here": {"reasons": ["age"]}}
+        crawl.record_missing_artist(self.state, "never-here", None)
+        crawl.record_missing_artist(self.state, "was-here", old)
+        self.assertEqual(set(self.state.missing), {"never-here"})
+        self.assertEqual((self.state.queue, self.state.recrawl), ({}, {}))
+        self.assertTrue(history.is_gone(history.load_history(self.raw, "was-here")))
+
+
 if __name__ == "__main__":
     unittest.main()
 
