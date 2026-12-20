@@ -142,6 +142,31 @@ def assemble():
     return version, names
 
 
+# What upload() puts into ssh arguments and remote shell commands (review S4). The
+# remote shell sees these unquoted, so only plain names get through.
+VERSION_RE = re.compile(r"\d{8}T\d{6}")  # a build folder, as build.py names them
+# A folder under the home folder: plain segments, no ".", "..", "~" or leading "/" or "-".
+REMOTE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+# [user@]host or an ssh config alias; never starts with "-", which ssh would read as an option.
+HOST_RE = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9_][A-Za-z0-9.-]*")
+
+
+def check_upload_inputs(host, remote, version):
+    """Stop before any ssh or scp call if an input could change what the remote
+    commands do (they include rm -rf and find -delete)."""
+    problems = []
+    if not (isinstance(host, str) and HOST_RE.fullmatch(host)):
+        problems.append(f"SSH destination {host!r}: expected user@host or an ssh alias")
+    segments = remote.split("/") if isinstance(remote, str) else [""]
+    if not all(REMOTE_SEGMENT_RE.fullmatch(seg) and seg not in (".", "..") for seg in segments):
+        problems.append(f"remote folder {remote!r}: expected a folder under your home folder, "
+                        f"like {DEFAULT_DIR} (no '..', '~', spaces or a leading '/')")
+    if not (isinstance(version, str) and VERSION_RE.fullmatch(version)):
+        problems.append(f"data version {version!r}: expected a build folder name like 20261220T101500")
+    if problems:
+        sys.exit("Not uploading:\n  " + "\n  ".join(problems))
+
+
 def run(cmd, capture=False):
     print("  $ " + " ".join(cmd))
     r = subprocess.run(cmd, capture_output=capture, text=True)
@@ -154,8 +179,7 @@ def upload(host, remote, version, names):
     ssh, scp = shutil.which("ssh"), shutil.which("scp")
     if not (ssh and scp):
         sys.exit("ssh and scp are needed (Windows: Settings > Optional features > OpenSSH Client)")
-    if not re.fullmatch(r"[\w./~-]+", remote):
-        sys.exit(f"unexpected characters in the remote folder: {remote}")
+    check_upload_inputs(host, remote, version)
     data = f"{remote}/data/build"
     have = run([ssh, host, f"mkdir -p {data} && test -d {data}/{version} && echo have || echo need"],
                capture=True).strip()

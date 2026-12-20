@@ -180,13 +180,22 @@ class Recorder:
 
 
 class UploadTest(DeployCase):
-    def upload(self, have=False, remote="public_html/site"):
-        version, names = self.assemble()
+    def upload(self, have=False, remote="public_html/site", host="user@host", version="built"):
+        built, names = self.assemble()
+        version = built if version == "built" else version
         rec = Recorder(have)
+        self.rec = rec
         with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
                 mock.patch.object(deploy.subprocess, "run", rec), contextlib.redirect_stdout(io.StringIO()):
-            deploy.upload("user@host", remote, version, names)
+            deploy.upload(host, remote, version, names)
         return rec.cmds, version, names
+
+    def assert_refused(self, **kw):
+        """The upload stops before running ssh or scp at all."""
+        with self.assertRaises(SystemExit) as e:
+            self.upload(**kw)
+        self.assertEqual(self.rec.cmds, [], kw)
+        self.assertIn("Not uploading", str(e.exception))
 
     def test_order_never_shows_a_half_published_site(self):
         cmds, version, names = self.upload()
@@ -210,9 +219,26 @@ class UploadTest(DeployCase):
         self.assertFalse(any(f"{version}.part" in " ".join(c) for c in cmds))
 
     def test_remote_folder_is_checked(self):
-        for bad in ("public_html; rm -rf ~", "a b", "$(x)"):
-            with self.assertRaises(SystemExit):
-                self.upload(remote=bad)
+        """Review S4: the folder goes unquoted into rm -rf and find -delete on the host."""
+        for bad in ("public_html; rm -rf ~", "a b", "$(x)", "..", "public_html/../..", ".", "",
+                    "/home/u/public_html", "~/public_html", "~", "-rf", "a//b", "a/./b", "public_html/*"):
+            self.assert_refused(remote=bad)
+
+    def test_host_is_checked(self):
+        """A destination starting with "-" would be read by ssh as an option."""
+        for bad in ("-oProxyCommand=calc", "user@host; rm -rf ~", "user host", "", None, "@host",
+                    "user@-host", "user@host:dir"):
+            self.assert_refused(host=bad)
+
+    def test_version_is_checked(self):
+        """The version names the folder that rm -rf and mv work on."""
+        for bad in ("../..", "20261220T101500; rm -rf ~", "", "2026-12-20", "20261220T101500/..", None):
+            self.assert_refused(version=bad)
+
+    def test_ordinary_inputs_pass(self):
+        for host in ("user@example.com", "jo.smith@host-1.example.com", "topsoil", "u_1@10.0.0.5"):
+            for remote in (deploy.DEFAULT_DIR, "public_html", "sites/topsoil.v2"):
+                deploy.check_upload_inputs(host, remote, "20261220T101500")
 
     def test_main_does_not_upload_without_the_flag(self):
         with mock.patch("sys.argv", ["deploy.py"]), mock.patch.object(deploy, "upload") as up, \

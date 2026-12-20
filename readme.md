@@ -618,6 +618,10 @@ needed).
   renamed), hashed files, home.json, index.html. The host keeps the newest two data
   folders.
   The site folder on the host comes from `--dir` or `TOPSOIL_DIR`.
+  Before any ssh or scp call, deploy.py checks its inputs, because they go unquoted
+  into remote commands that include `rm -rf` (added 20 Dec): the data version must be a
+  build folder name, `--dir` a plain folder under the home folder (no `..`, `~`, spaces or
+  leading `/`), and `--host` a `user@host` or ssh alias that doesn't start with `-`.
 - **Test before publishing:** `py serve.py --dist` serves exactly what would be uploaded.
 - **Clean URLs:** `/explore?...` and `/artist/<slug>`; `.htaccess` sends every page path
   to index.html, but not `/data/` (a missing data file is a 404). serve.py does the same
