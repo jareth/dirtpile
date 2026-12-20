@@ -3,20 +3,21 @@
     py serve.py [port]          then open http://127.0.0.1:8765/
     py serve.py --dist [port]   serve dist/ instead: exactly what deploy.py would publish
 
-  /data/...        the project's data/ folder (the build: data/build/home.json and so on)
+  /data/build/...  files in the project's data/build/ (home.json and so on); anything
+                   else under /data/ is a 404, so the raw crawl is never served
   /<file>          site/<file> (index.html, app.js, style.css, design/ mockups)
   anything else    site/index.html, so clean URLs (/explore?place=Brisbane, /artist/nuera)
-                   work as they do on the host (.htaccess there)
+                   work as they do on the host (.htaccess there). Folders are never listed.
 
 Nothing is cached, so edits show on reload. Pages get the same Content-Security-Policy
 as the host (read from hosting/.htaccess). Listens on 127.0.0.1 only.
 """
 import http.server
 import os
-import posixpath
 import re
 import sys
 import urllib.parse
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(ROOT, "site")
@@ -34,25 +35,36 @@ def host_csp(path=HTACCESS):
     return m.group(1)
 
 
+def inside(folder, parts):
+    """folder/parts as a resolved path, or None if it would land outside folder (a link
+    pointing elsewhere, say)."""
+    root = Path(folder).resolve()
+    local = root.joinpath(*parts).resolve()
+    return str(local) if local == root or local.is_relative_to(root) else None
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     csp = host_csp()
 
     def translate_path(self, path):
-        path = path.split("?", 1)[0].split("#", 1)[0]
-        # Resolve %-escapes and ".." first, as the parent class does, so the check below
-        # sees the folder actually served (/data/build/../raw would otherwise pass it).
-        path = posixpath.normpath(urllib.parse.unquote(path))
-        if path == "/data" or path.startswith("/data/"):
-            # Only the built site data is served, not the raw crawl.
-            build = os.path.join(DATA, "build")
-            local = super().translate_path(path).replace(os.path.join(SITE, "data"), DATA, 1)
-            if not path.startswith("/data/build/") or os.path.commonpath([local, build]) != build:
-                return os.path.join(DATA, "__missing__")
-            return local
-        local = super().translate_path(path)
-        if os.path.isfile(local) or (os.path.isdir(local) and path.endswith("/") and path != "/"):
-            return local
-        return os.path.join(SITE, "index.html")
+        """Map a URL path to a file, without the parent class (it decodes %-escapes a
+        second time and only knows one folder). Anything that could step out of a folder
+        is refused, and the resolved path must still be inside its folder (review S6)."""
+        path = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])
+        parts = [p for p in path.split("/") if p not in ("", ".")]
+        missing = os.path.join(DATA, "__missing__")  # doesn't exist: a 404
+        if any(p == ".." or "\\" in p or ":" in p or "\0" in p for p in parts):
+            return missing
+        if parts[:1] == ["data"]:
+            # Only the built site data is served, not the raw crawl. Files only, like the
+            # host (Options -Indexes there).
+            if parts[1:2] != ["build"]:
+                return missing
+            local = inside(os.path.join(DATA, "build"), parts[2:])
+            return local if local and os.path.isfile(local) else missing
+        local = inside(SITE, parts)
+        # A file, or else the page: folders are never listed (the host has -Indexes).
+        return local if local and os.path.isfile(local) else os.path.join(SITE, "index.html")
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
