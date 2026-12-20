@@ -598,6 +598,84 @@ class CorruptRawTest(CrawlCase):
             self.assertIn("py crawl.py sitemap", str(e.exception))
 
 
+class RunLimitsTest(CrawlCase):
+    """Cases found by tests/cover.py: the ways a run stops early, and work it skips."""
+
+    def setUp(self):
+        super().setUp()
+        urls = [f"https://www.abc.net.au/triplejunearthed/programs/tops/tops/{i}" for i in range(1, 9)]
+        self.save("sitemap/20261201T000000Z.json", {"episodes": crawl.parse_sitemap(
+            "".join(f"<loc>{u}</loc>" for u in urls))[0]})
+        self.urls = urls[::-1]  # newest first, the order they're fetched in
+
+    def args(self, **kw):
+        return Namespace(**{"shows": "all", "limit": None, "max_hours": None, "recrawl": "none", **kw})
+
+    def test_max_hours_stops_the_run(self):
+        clock = iter([0, 0, 1800, 3600 + 1])  # start, then before each item
+        with mock.patch.object(crawl.time, "monotonic", lambda: next(clock)):
+            batch = crawl.Batch(None, 1)
+            with quiet():
+                self.assertEqual([batch.more(), batch.more(), batch.more()], [True, True, False])
+
+    def test_episodes_stop_after_failures_in_a_row(self):
+        f = FakeFetcher({u: FetchError("HTTP 503") for u in self.urls})
+        with quiet():
+            crawl.cmd_episodes(self.state, f, self.args())
+        self.assertEqual(len(f.urls), crawl.MAX_CONSECUTIVE_FAILURES)
+        self.assertEqual(len(self.state.failed), crawl.MAX_CONSECUTIVE_FAILURES)
+
+    def test_episodes_stop_when_the_site_says_go_away(self):
+        f = FakeFetcher({self.urls[0]: FetchError("HTTP 429, Retry-After 7200", status=429, stop_run=True)})
+        with quiet(), self.assertRaises(FetchError):
+            crawl.cmd_episodes(self.state, f, self.args())
+        self.assertEqual(self.state.failed, {})  # the site's request, not the item's fault
+
+    def test_no_sitemap_says_what_to_run(self):
+        (self.raw / "sitemap" / "20261201T000000Z.json").unlink()
+        with self.assertRaises(SystemExit) as e:
+            crawl.pending_episodes(self.state, self.args())
+        self.assertIn("py crawl.py sitemap", str(e.exception))
+
+    def test_artists_limit_and_already_saved(self):
+        self.save_artist("saved-before", 1)
+        self.state.queue = {"saved-before": {}, "one": {}, "two": {}, "three": {}}
+        page = lambda slug: next_data_page({"profile": {"slug": slug, "tracks": []}})
+        f = FakeFetcher({crawl.ARTIST_URL.format(slug=s): page(s) for s in ("one", "two", "three")})
+        with quiet():
+            crawl.cmd_artists(self.state, f, self.args(limit=2))
+        self.assertEqual(f.urls, [crawl.ARTIST_URL.format(slug=s) for s in ("one", "two")])
+        self.assertEqual(list(self.state.queue), ["three"])  # saved-before dropped unfetched
+
+    def test_parse_time_tolerates_junk(self):
+        for junk in (None, "", "soon", 42):
+            self.assertIsNone(crawl.parse_time(junk))
+        self.assertEqual(crawl.parse_time("2026-12-01T00:00:00Z").tzinfo, dt.timezone.utc)
+
+    def test_status_with_a_sitemap_and_items_set_aside(self):
+        self.state.exhausted["news/-"] = "40"
+        self.state.failed = {"stuck-act": {"count": crawl.MAX_ATTEMPTS_PER_ITEM, "error": "HTTP 500"},
+                             "once": {"count": 1, "error": "HTTP 500"}}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            crawl.cmd_status(self.state, self.args(shows=crawl.DEFAULT_SHOWS, delay=15.0))
+        text = out.getvalue()
+        self.assertIn("Episodes to go:  ", text)
+        self.assertIn("sitemap 20261201T000000Z.json", text)
+        self.assertIn("Skipped group:   news/- at id 40", text)
+        self.assertIn("Failing:         2 (1 set aside after", text)
+        self.assertIn("  stuck-act: HTTP 500", text)
+
+    def test_main_runs_the_offline_commands_without_a_fetcher(self):
+        self.save_artist("old-act", 400)
+        for command, check in (("due", lambda: "old-act" in crawl.State(self.raw, self.state_path).recrawl),
+                               ("rebuild", lambda: self.state_path.exists())):
+            with mock.patch("sys.argv", ["crawl.py", command, "--raw", str(self.raw), "--state", str(self.state_path)]), \
+                    mock.patch.object(crawl, "Fetcher", side_effect=AssertionError("no fetching")), quiet():
+                crawl.main()
+            self.assertTrue(check(), command)
+
+
 if __name__ == "__main__":
     unittest.main()
 

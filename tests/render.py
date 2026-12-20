@@ -584,6 +584,212 @@ def hostile_names(dt, base):
     return problems
 
 
+KEYS = {"ArrowDown": 40, "ArrowUp": 38, "Enter": 13, "Escape": 27}
+
+
+def press(dt, key):
+    for kind in ("rawKeyDown", "keyUp"):
+        dt.call("Input.dispatchKeyEvent", type=kind, key=key, code=key, windowsVirtualKeyCode=KEYS[key])
+    dt.pump(0.1)
+
+
+def type_into(dt, selector, text):
+    dt.js(f"(e => {{ e.focus(); e.value = ''; }})(document.querySelector({json.dumps(selector)}))")
+    dt.call("Input.insertText", text=text)
+    dt.pump(0.1)
+
+
+def controls(dt, base):
+    """The controls on each page, used as a person would (review: test gaps, found by
+    coverage): filter menus, style suggestions, the start box, state buttons, the
+    related-artist filter, the info button, the trail and keeping the scroll position.
+    Every filter is also reached by URL elsewhere; these check the controls set it."""
+    problems = []
+
+    def check(expr, what, timeout=10):
+        if not wait_for(dt, expr, timeout=timeout):
+            problems.append(what)
+            return False
+        return True
+
+    def search():
+        return dt.js("location.pathname + location.search")
+
+    def explore(query):
+        dt.call("Page.navigate", url=f"{base}/explore?{query}")
+        return check("!!document.querySelector('#f-sort')", f"/explore?{query}: didn't render")
+
+    def change(selector, value):
+        dt.js(f"(e => {{ if (e.type === 'checkbox') e.checked = {json.dumps(value)}; else e.value = {json.dumps(value)};"
+              f" e.dispatchEvent(new Event('change')); }})(document.querySelector({json.dumps(selector)}))")
+
+    # Filter menus each set their URL value (and the default removes it).
+    for selector, value, want, gone in (("#f-sort", "plays", "sort=plays", None),
+                                        ("#f-sort", "fresh", None, "sort="),
+                                        ("#f-mode", "any", "mode=any", None),
+                                        ("#f-recent", "90", "recent=90", None),
+                                        ("#f-inferred", False, "inferred=0", None)):
+        if explore("style=indie"):
+            change(selector, value)
+            ok = (f"location.search.includes({json.dumps(want)})" if want
+                  else f"!location.search.includes({json.dumps(gone)})")
+            check(f"{ok} && !!document.querySelector('#f-sort')", f"{selector} = {value!r}: URL is {search()}")
+    if explore("style=indie"):
+        region = dt.js("[...document.querySelectorAll('#f-place option')].find(o => o.value && !o.value.match(/^[A-Z]{2,3}$/)).value")
+        change("#f-place", region)
+        check(f"new URLSearchParams(location.search).get('place') === {json.dumps(region)}",
+              f"#f-place = {region!r}: URL is {search()}")
+
+    # Chips: removing a style, clearing a filter behind More filters.
+    if explore("style=indie,pop&recent=180"):
+        dt.js("document.querySelector('[data-rm=\"indie\"]').click()")
+        check("new URLSearchParams(location.search).get('style') === 'pop'", f"removing indie: URL is {search()}")
+        dt.js("document.querySelector('[data-clear=\"recent\"]').click()")
+        check("!location.search.includes('recent') && location.search.includes('style=pop')",
+              f"clearing recent: URL is {search()}")
+
+    # More filters stays open while filters change.
+    if explore("style=indie"):
+        dt.js("document.querySelector('.more-toggle').click()")
+        check("!document.querySelector('#more').hidden", "More filters didn't open")
+        change("#f-mode", "any")
+        check("location.search.includes('mode=any') && !document.querySelector('#more').hidden",
+              "More filters closed when a filter changed")
+        dt.js("document.querySelector('.more-toggle').click()")
+        check("document.querySelector('#more').hidden", "More filters didn't close")
+
+    # Style suggestions: arrows move, Enter adds the highlighted style, Escape closes,
+    # Enter with no suggestion adds the typed text, a click adds the clicked one.
+    if explore("style=indie"):
+        type_into(dt, "#f-style", "o")
+        if check("!document.querySelector('#f-suggest').hidden", "style suggestions didn't show"):
+            n = dt.js("document.querySelectorAll('#f-suggest li').length")
+            press(dt, "ArrowDown")
+            press(dt, "ArrowDown")
+            press(dt, "ArrowUp")
+            want = dt.js("document.querySelector('#f-suggest li.on span').textContent")
+            if n > 1 and dt.js("document.querySelector('#f-suggest li.on').dataset.i") != "1":
+                problems.append("arrow keys didn't move the style suggestion")
+            press(dt, "Enter")
+            check(f"new URLSearchParams(location.search).get('style') === {json.dumps('indie,' + want)}",
+                  f"Enter on suggestion {want!r}: URL is {search()}")
+    if explore("style=indie"):
+        type_into(dt, "#f-style", "o")
+        check("!document.querySelector('#f-suggest').hidden", "style suggestions didn't show again")
+        press(dt, "Escape")
+        check("document.querySelector('#f-suggest').hidden", "Escape didn't close the style suggestions")
+        type_into(dt, "#f-style", "Zzqx Sound")
+        press(dt, "Enter")
+        check("new URLSearchParams(location.search).get('style') === 'indie,zzqx sound'",
+              f"Enter on typed text: URL is {search()}")
+    if explore("style=indie"):
+        type_into(dt, "#f-style", "o")
+        if check("document.querySelectorAll('#f-suggest li').length > 1", "too few style suggestions to click"):
+            want = dt.js("document.querySelectorAll('#f-suggest li')[1].querySelector('span').textContent")
+            dt.js("document.querySelectorAll('#f-suggest li')[1].dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))")
+            check(f"new URLSearchParams(location.search).get('style') === {json.dumps('indie,' + want)}",
+                  f"clicking suggestion {want!r}: URL is {search()}")
+
+    # Remembered scroll position, for Back.
+    if explore(""):
+        dt.js("scrollTo(0, 600)")
+        check("scrollY > 0 && (history.state || {}).y === scrollY", "the scroll position wasn't saved", timeout=5)
+
+    # Home: state buttons open and close the region list.
+    dt.call("Page.navigate", url=base + "/")
+    if check("!!document.querySelector('.state button')", "home: no state button with regions"):
+        dt.js("document.querySelector('.state button').click()")
+        check("!document.querySelector('#state-regions').hidden && document.querySelectorAll('#state-regions a').length > 1"
+              " && document.querySelector('.state button').getAttribute('aria-expanded') === 'true'",
+              "state button didn't open its regions")
+        dt.js("document.querySelector('.state button').click()")
+        check("document.querySelector('#state-regions').hidden", "state button didn't close its regions")
+
+    # Start box: arrows, Enter, Escape and a click.
+    for how in ("keys", "click"):
+        dt.call("Page.navigate", url=base + "/")
+        check("!!document.querySelector('.state')", "home didn't render")
+        type_into(dt, "#start", "a")
+        if not check("!document.querySelector('#suggest').hidden && document.querySelectorAll('#suggest li').length > 2",
+                     "start box suggestions didn't show"):
+            continue
+        hashes = dt.js("shown.map(e => e.hash)")
+        if how == "keys":
+            press(dt, "ArrowDown")
+            press(dt, "ArrowDown")
+            press(dt, "ArrowUp")
+            if dt.js("document.querySelector('#suggest li.on').id") != "start-opt-1":
+                problems.append("arrow keys didn't move the start box suggestion")
+            press(dt, "Enter")
+        else:
+            dt.js("document.querySelectorAll('#suggest li')[2].dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))")
+        want = hashes[1 if how == "keys" else 2]
+        check(f"location.pathname + location.search === {json.dumps(want)} && document.querySelector('#start').value === ''",
+              f"start box {how}: went to {search()}, expected {want}")
+    dt.call("Page.navigate", url=base + "/")
+    check("!!document.querySelector('.state')", "home didn't render")
+    type_into(dt, "#start", "a")
+    check("!document.querySelector('#suggest').hidden", "start box suggestions didn't show")
+    # A real Escape also clears a search box (the browser's own default), which hides the
+    # list anyway; a page event has no default, so only app.js's handling can close it.
+    dt.js("document.querySelector('#start').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+    check("document.querySelector('#suggest').hidden && document.querySelector('#start').value === 'a'"
+          " && location.pathname === '/'", "Escape didn't close the start box")
+
+    # Artist page: the info button, the related filter and the trail.
+    dt.js("loadCore()", await_promise=True)
+    slug = dt.js("ARTISTS.find(a => a.inferred.length).slug")
+    dt.call("Page.navigate", url=f"{base}/artist/{urllib.parse.quote(slug)}")
+    if check("!!document.querySelector('#view .info')", f"/artist/{slug}: no info button"):
+        dt.js("document.querySelector('#view .info').click()")
+        check("!document.querySelector('#derived-info').hidden", "info button didn't open its panel")
+        dt.js("document.querySelector('#view .info').click()")
+        check("document.querySelector('#derived-info').hidden", "info button didn't close its panel")
+    found = False
+    for slug in dt.js("ARTISTS.slice(0, 30).map(a => a.slug)"):
+        dt.call("Page.navigate", url=f"{base}/artist/{urllib.parse.quote(slug)}")
+        if wait_for(dt, "!!document.querySelector('#view h1')", timeout=10) and dt.js("!!document.querySelector('.rel-filter')"):
+            found = True
+            break
+    if not found:
+        problems.append("no artist in the first 30 has a related filter")
+    else:
+        g = dt.js("document.querySelector('.rel-filter button[data-g]:not([data-g=\"\"])').dataset.g")
+        dt.js(f"document.querySelector('.rel-filter [data-g={json.dumps(g)}]').click()")
+        shown = (f"[...document.querySelectorAll('.related .item')].filter(t => !t.hidden)")
+        check(f"{shown}.length > 0 && {shown}.every(t => t.dataset.groups.split(' ').includes({json.dumps(g)}))"
+              f" && [...document.querySelectorAll('.related .item')].some(t => t.hidden)"
+              f" && document.querySelector('.rel-filter [data-g={json.dumps(g)}]').getAttribute('aria-pressed') === 'true'",
+              f"related filter {g!r} didn't narrow the list")
+        dt.js("document.querySelector('.rel-filter [data-g=\"\"]').click()")
+        check("![...document.querySelectorAll('.related .item')].some(t => t.hidden)", "related filter All didn't show all")
+        name = dt.js("document.querySelector('#view h1').textContent")
+        dt.js("document.querySelector('.related a.name[href^=\"/artist/\"]').click()")
+        check(f"!!document.querySelector('.trail') && document.querySelector('.trail a').textContent === {json.dumps(name)}",
+              "following a related artist didn't show the trail")
+    return problems
+
+
+def load_errors(dt, base):
+    """When the data can't be loaded the page says so, rather than staying on Loading."""
+    problems = []
+    dt.call("Network.setCacheDisabled", cacheDisabled=True)
+    dt.js("loadCore()", await_promise=True)
+    slug = dt.js("ARTISTS[0].slug")
+    shard = dt.js(f"shardOf({json.dumps(slug)})")
+    for blocked, path in (("*/home.json", "/"), ("*/core.json", "/explore?style=indie"),
+                          (f"*/details/{shard}.json", f"/artist/{urllib.parse.quote(slug)}")):
+        dt.call("Network.setBlockedURLs", urls=[blocked])
+        try:
+            dt.call("Page.navigate", url=base + path)
+            if not wait_for(dt, "document.querySelector('#view').textContent.includes(\"Couldn't load the data\")", timeout=15):
+                problems.append(f"{path} with {blocked} blocked: shows "
+                                f"{dt.js('document.querySelector(\"#view\").textContent.trim()')[:60]!r}")
+        finally:
+            dt.call("Network.setBlockedURLs", urls=[])
+    return problems
+
+
 def explore_logic(dt, base, data_dir):
     """Explore's filters, matching and sorts against tests/site_logic.py's model of them,
     then Show more and the list coming back after Back. Returns problems."""
@@ -760,6 +966,16 @@ def main():
         print(f"{'ok  ' if hostile_ok else 'FAIL'} names, tags and details with markup show as text"
               + "".join(f"\n       {e}" for e in hostile))
 
+        used = [] if args.real else controls(dt, base)
+        used_ok = not used
+        if not args.real:
+            print(f"{'ok  ' if used_ok else 'FAIL'} filter menus, suggestions, start box and page buttons work"
+                  + "".join(f"\n       {e}" for e in used))
+        failing = load_errors(dt, base)
+        failing_ok = not failing
+        print(f"{'ok  ' if failing_ok else 'FAIL'} data that fails to load gives a message"
+              + "".join(f"\n       {e}" for e in failing))
+
         logic = [] if args.real else explore_logic(dt, base, data_dir)
         logic_ok = not logic
         if not args.real:
@@ -803,7 +1019,8 @@ def main():
     print(f"\n{len(results) - len(failed)} of {len(results)} screenshots passed"
           + (f"; baselines updated in {os.path.relpath(BASELINE, ROOT)}" if args.update else "")
           + f". Report: {os.path.relpath(os.path.join(OUTPUT, 'report.html'), ROOT)}")
-    if failed or not shard_ok or not escape_ok or not odd_ok or not logic_ok or not hostile_ok:
+    if failed or not shard_ok or not escape_ok or not odd_ok or not logic_ok or not hostile_ok \
+            or not used_ok or not failing_ok:
         sys.exit(1)
 
 

@@ -44,8 +44,11 @@ def main():
     # 1. Homepage
     print(f"Fetching homepage {HOME_URL}", flush=True)
     try:
-        showcase, home_meta = find_props(fetcher.get(HOME_URL), "discoverTracks")
-    except PageFormatError as e:
+        html = fetcher.get(HOME_URL)
+        if html is None:
+            sys.exit("Homepage not found (404).")
+        showcase, home_meta = find_props(html, "discoverTracks")
+    except (RobotsDisallowed, FetchError, PageFormatError) as e:
         sys.exit(f"Homepage: {e}")
     discover = showcase.get("discoverTracks") or []
     if not discover:

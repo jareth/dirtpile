@@ -352,5 +352,57 @@ class CorruptRawTest(unittest.TestCase):
         self.assertIn("ignoring unreadable history", text)
 
 
+class EdgeCaseTest(unittest.TestCase):
+    """Cases the fixture dataset doesn't reach (found by tests/cover.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        bad_track = dict(fx.track("t-a1", "Odd Date", 3), uploadedOn="last Tuesday")
+        arts = [
+            fx.artist("a-one", "A One", "Perth", "wa", ["indie"], sounds_like="Velvet Kites",
+                      tracks=[bad_track, fx.track("t-a2", "Fine", 9)],
+                      links={"Website": "http://[::1", "Bandcamp": "https://a-one.example/"}),
+            fx.artist("b-two", "B Two", "Perth", "wa", ["indie"], sounds_like="Velvet Kitess"),  # a typo
+            fx.artist("c-three", "", "Perth", "wa", ["indie"], sounds_like="Velvet Kites"),  # no name
+        ]
+        # a-one reviewed b-two; the review has since dropped off a-one's page.
+        hist = {"slug": "a-one", "fetches": [{"crawledAt": fx.iso(40), "status": 200},
+                {"crawledAt": fx.iso(2), "status": 200,
+                 "droppedReviewsByUser": [{"id": "r-x", "reviewedOn": fx.iso(50), "trackId": "t-b", "artist": "b-two"}]}]}
+        cls.tmp = tempfile.TemporaryDirectory()
+        raw = Path(cls.tmp.name) / "data" / "raw"
+        for a in arts:
+            fx.write_json(raw / "artists" / f"{a['pageProps']['profile']['slug']}.json", a)
+        fx.write_json(raw / "history" / "a-one.json", hist)
+        with fx.data_root(cls.tmp.name), contextlib.redirect_stdout(io.StringIO()):
+            index = build.build(now=fx.NOW)
+        cls.docs = {d["slug"]: d for d in index["artists"]}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def reasons(self, slug, other):
+        return [x[0] for r in self.docs[slug]["related"] if r["slug"] == other for x in r["reasons"]]
+
+    def test_review_known_only_from_history_links_both_ways(self):
+        self.assertIn(build.R_REVIEWED, self.reasons("a-one", "b-two"))
+        self.assertIn(build.R_REVIEWED_BY, self.reasons("b-two", "a-one"))
+
+    def test_sounds_like_typos_are_merged(self):
+        self.assertEqual(self.docs["b-two"]["soundsLike"], ["Velvet Kites"])
+        self.assertIn(build.R_SHARED_REF, self.reasons("b-two", "a-one"))
+
+    def test_artist_without_a_name_is_named_by_slug(self):
+        self.assertEqual(self.docs["c-three"]["name"], "c-three")
+
+    def test_unreadable_dates_and_links_are_left_out(self):
+        d = self.docs["a-one"]
+        self.assertEqual(d["latestUpload"], fx.iso(9)[:10])
+        self.assertEqual(set(d["links"]), {"bandcamp"})
+        self.assertIsNone(build.parse_date(""))
+        self.assertIsNone(build.parse_date("2026-13-45"))
+
+
 if __name__ == "__main__":
     unittest.main()

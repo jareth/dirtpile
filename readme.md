@@ -367,7 +367,7 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   failures vs. bugs), `test_build.py` (normalising, related artists, the site files,
   deterministic builds, links, an empty build, unreadable raw files), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
-  `--dist`, the CSP) and `test_report.py`.
+  `--dist`, the CSP), `test_report.py` and `test_scrape_sample.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with
   the start box open, explore, explore filtered, explore with no results, an artist, an
   artist with a very long name, a linked-only artist) at desktop (1280px) and mobile
@@ -379,7 +379,11 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   (`tests/site_logic.py`: place, style matching, any/all, inferred styles, the recent
   filter, every sort) on about 25 filter URLs, plus Show more and the list coming back
   after Back; an artist, linked-only artist and details with markup in every field must
-  show it as text. Hostile URLs check
+  show it as text. The controls are used as a person would (key presses and typing over
+  DevTools): every filter menu, style chips, More filters, the style suggestions and the
+  start box (arrows, Enter, Escape, a click), the state buttons, the info button, the
+  related filter, the trail and the saved scroll position; and blocking each data file
+  must give "Couldn't load the data", not a page stuck loading. Hostile URLs check
   that values from the URL are escaped (review S1), and odd ones (`/artist/%E0`,
   `/artist/constructor`) and a corrupt stored trail must still give a page (C9). Uses Edge (part of
   Windows) or Chrome headless over the DevTools protocol (`TOPSOIL_BROWSER` for another).
@@ -396,11 +400,9 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   browser's own coverage, `tests/render/output/app-js-coverage.html` (also
   `py tests/render.py --coverage`). coverage.py is the project's only dependency, dev
   only (`py -m pip install -r requirements-dev.txt`); nothing else needs it, and it's not
-  part of `tests/run.py`. First run: Python 92%, app.js 82% of lines. Gaps it showed:
-  `scrape_sample.py` (untested), homepage reviews by artists making review links, a
-  failed episode fetch, `--max-hours`, and in app.js the on-page controls (filter menus,
-  state buttons, style suggestions, the start box's keys, related filters, the trail)
-  and the load-error paths.
+  part of `tests/run.py`. First run: Python 92%, app.js 82% of lines; after filling the
+  gaps it showed (21 Dec): Python 97%, app.js 99%. What's left is mostly `main()`
+  printing, the non-Windows lock and a few fallbacks.
 - **Run after every change (decided 20 Dec):** `py tests/run.py` runs whichever suites
   the changes since the last passing run affect (render tests only when the site,
   build.py, serve.py or their inputs changed), and returns at once if nothing did;

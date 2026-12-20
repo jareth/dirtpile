@@ -169,6 +169,12 @@ class PublishGuardTest(DeployCase):
             deploy.check_data(self.version)
         self.assertIn("no artists", str(e.exception))
 
+    def test_extra_fresh_field_stops(self):
+        self.edit("home.json", lambda o: o["fresh"]["fields"].append("reviewText"))
+        with self.assertRaises(SystemExit) as e:
+            deploy.check_data(self.version)
+        self.assertIn("home.json fresh", str(e.exception))
+
     def test_extra_home_field_stops(self):
         self.edit("home.json", lambda o: o.__setitem__("reviews", []))
         with self.assertRaises(SystemExit):
@@ -370,6 +376,40 @@ class UploadTest(DeployCase):
         for host in ("user@example.com", "jo.smith@host-1.example.com", "topsoil", "u_1@10.0.0.5"):
             for remote in (deploy.DEFAULT_DIR, "public_html", "sites/topsoil.v2"):
                 deploy.check_upload_inputs(host, remote, "20261220T101500")
+
+    def test_a_failed_command_stops_the_upload(self):
+        """A failed ssh or scp step stops there, before anything later goes live."""
+        built, names = self.assemble()
+        calls = []
+
+        def fail_on_scp(cmd, capture_output=False, text=False):
+            calls.append(cmd)
+            failed = cmd[0] == "scp"
+            return mock.Mock(returncode=1 if failed else 0, stdout="need\n",
+                             stderr="Permission denied" if failed else "")
+
+        with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
+                mock.patch.object(deploy.subprocess, "run", fail_on_scp), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+            deploy.upload("user@host", "public_html/site", built, names)
+        self.assertIn("failed (1)", str(e.exception))
+        self.assertEqual(calls[-1][0], "scp")  # nothing ran after it
+        self.assertFalse(any("mv" in " ".join(c) for c in calls))
+
+    def test_missing_ssh_says_how_to_get_it(self):
+        built, names = self.assemble()
+        with mock.patch.object(deploy.shutil, "which", return_value=None), \
+                mock.patch.object(deploy.subprocess, "run") as run, self.assertRaises(SystemExit) as e:
+            deploy.upload("user@host", "public_html/site", built, names)
+        self.assertIn("OpenSSH", str(e.exception))
+        run.assert_not_called()
+
+    def test_main_uploads_with_host_and_folder(self):
+        with mock.patch("sys.argv", ["deploy.py", "--upload", "--host", "user@host", "--dir", "public_html/site/"]), \
+                mock.patch.object(deploy, "assemble", return_value=("20261220T101500", {})), \
+                mock.patch.object(deploy, "upload") as up:
+            deploy.main()
+        up.assert_called_once_with("user@host", "public_html/site", "20261220T101500", {})
 
     def test_main_does_not_upload_without_the_flag(self):
         with mock.patch("sys.argv", ["deploy.py"]), mock.patch.object(deploy, "upload") as up, \
