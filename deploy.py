@@ -13,14 +13,15 @@ What dist/ holds:
   index.html           site/index.html, pointing at the hashed files below
   app.<hash>.js        site/app.js        } named by a hash of their contents, so
   style.<hash>.css     site/style.css     } browsers can cache them for a year
-  fonts/               site/fonts/, if there (self-hosted fonts)
+  fonts/               site/fonts/: each .woff2 named by a hash of its contents too
+                       (style.css's /fonts/ URLs rewritten to match), licences as they are
   .htaccess, robots.txt  from hosting/
   data/build/home.json and data/build/<version>/   the latest build (py build.py)
 
 Upload order, so a visitor never sees a half-published site: the new data folder
 (uploaded under a temporary name, then renamed), the hashed files, home.json, then
 index.html. Afterwards the host keeps the newest two data folders (as build.py does
-locally) and drops hashed files more than a week old.
+locally) and drops hashed files (fonts included) more than a week old.
 """
 import argparse
 import hashlib
@@ -51,6 +52,16 @@ HOME_FIELDS = {"version", "builtAt", "counts", "airplayFrom", "regions", "stubs"
 def hashed(name, data):
     stem, ext = os.path.splitext(name)
     return f"{stem}.{hashlib.sha256(data).hexdigest()[:10]}{ext}"
+
+
+def hash_font_urls(css, names):
+    """Point style.css's /fonts/<name>.woff2 URLs at the hashed copies."""
+    def swap(m):
+        key = f"fonts/{m.group(1)}"
+        if key not in names:
+            sys.exit(f"site/style.css refers to /{key}, which site/fonts/ doesn't have")
+        return f"/fonts/{names[key]}"
+    return re.sub(r"/fonts/([\w.-]+\.woff2)", swap, css)
 
 
 def check_data(version):
@@ -93,9 +104,23 @@ def assemble():
     with open(os.path.join(SITE, "index.html"), encoding="utf-8") as f:
         page = f.read()
     names = {}
+    # Fonts first: style.css refers to them, so its hash covers theirs.
+    fonts = os.path.join(SITE, "fonts")
+    if os.path.isdir(fonts):
+        os.makedirs(os.path.join(DIST, "fonts"))
+        for name in sorted(os.listdir(fonts)):
+            with open(os.path.join(fonts, name), "rb") as f:
+                data = f.read()
+            out = name
+            if name.endswith(".woff2"):
+                out = names[f"fonts/{name}"] = hashed(name, data)
+            with open(os.path.join(DIST, "fonts", out), "wb") as f:
+                f.write(data)
     for name in ("app.js", "style.css"):
         with open(os.path.join(SITE, name), "rb") as f:
             data = f.read()
+        if name == "style.css":
+            data = hash_font_urls(data.decode("utf-8"), names).encode("utf-8")
         names[name] = hashed(name, data)
         with open(os.path.join(DIST, names[name]), "wb") as f:
             f.write(data)
@@ -107,8 +132,6 @@ def assemble():
         f.write(page)
     for name in os.listdir(HOSTING):
         shutil.copy2(os.path.join(HOSTING, name), DIST)
-    if os.path.isdir(os.path.join(SITE, "fonts")):
-        shutil.copytree(os.path.join(SITE, "fonts"), os.path.join(DIST, "fonts"))
     shutil.copy2(os.path.join(BUILD, "home.json"), os.path.join(DIST, "data", "build"))
     shutil.copytree(os.path.join(BUILD, version), os.path.join(DIST, "data", "build", version))
 
@@ -155,7 +178,8 @@ def upload(host, remote, version, names):
         f"mv {remote}/index.html.part {remote}/index.html",
         # Newest two data folders stay (a page open during a deploy keeps working).
         f"cd {data} && (ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -{KEEP_VERSIONS} | xargs -r rm -rf)",
-        f"cd ~ && find {remote} -maxdepth 1 -type f \\( -name 'app.*.js' -o -name 'style.*.css' \\) -mtime +7 -delete",
+        f"cd ~ && find {remote} -maxdepth 2 -type f \\( -name 'app.*.js' -o -name 'style.*.css' "
+        f"-o -path '{remote}/fonts/*.woff2' \\) -mtime +7 -delete",
     ])])
     print(f"published data version {version}")
 

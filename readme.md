@@ -334,8 +334,8 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
 
 ### Tests (added 20 Dec)
 
-Two suites, both standard library only, both offline apart from Google Fonts in the
-render tests. Neither touches abc.net.au or the host: fetching, ssh and scp are replaced.
+Two suites, both standard library only, both fully offline (fonts are self-hosted since
+20 Dec). Neither touches abc.net.au or the host: fetching, ssh and scp are replaced.
 
 - **Unit tests** (`py -m unittest discover -s tests -t .`, about 12s): `test_fetch.py`
   (delay, robots.txt, back-off), `test_page_data.py` (both page formats),
@@ -400,7 +400,7 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
 - **Applied to `site/` (20 Dec):** name, fonts, colours, light and dark mode (follows
   the system setting), tiles with genre marks, the lemon heading block on every page, a
   favicon and an "independent, not affiliated with the ABC or triple j" footer. Page
-  layouts are unchanged. Fonts load from Google Fonts for now.
+  layouts are unchanged. Fonts are self-hosted (see Hosting).
 - **Home page (decided 20 Dec):** heading, then a national fresh list, then states,
   then styles.
   - Fresh list: the 8 freshest artists nationally (4 on phones, hidden by CSS), worked out by the build and stored in
@@ -621,15 +621,24 @@ needed).
   index.html and home.json checked every time; gzip for JSON, CSS and JS (core.json
   2.1 MB becomes about 550 KB); HTTPS redirect.
 - **Content-Security-Policy (.htaccess, added 20 Dec):** script only from the site
-  itself (no inline or eval'd script), styles from the site and Google Fonts, fonts from
-  the site and Google, the `data:` favicon, and inline `style=` attributes only (for the
+  itself (no inline or eval'd script), styles and fonts from the site only (no Google or
+  other hosts since fonts went self-hosted), the `data:` favicon, and inline `style=` attributes only (for the
   card colour). No framing. serve.py sends the same header (read from `.htaccess`), so
   local pages and the render tests run under the live policy, and any violation fails
   a render test. Anything new the site loads (a CDN script, images from elsewhere) needs
   the policy changed first.
-- **Not yet:** self-hosted fonts (Syne and DM Sans, both OFL: put the woff2 files and an
-  @font-face stylesheet in `site/fonts/` and drop the Google Fonts links, then drop
-  Google from the CSP; deploy.py copies `site/fonts/`), HSTS (add once HTTPS works on
+- **Self-hosted fonts (20 Dec):** Syne and DM Sans (both OFL; licence texts beside them)
+  as the variable `.woff2` files Google Fonts served, Latin and Latin Extended for each,
+  in `site/fonts/`, with `@font-face` rules (`font-display: swap`, Google's
+  `unicode-range`s) at the top of `style.css`. No requests to
+  Google. deploy.py names each `.woff2` by a hash of its contents and rewrites the URLs in
+  style.css, like app.js and style.css: `.htaccess` caches `.woff2` as immutable for a
+  year, so a replaced font must get a new name (a shorter cache time would cost every
+  repeat visit a revalidation for files that almost never change). Latin Extended (added
+  20 Dec) covers 11 artist names with macrons or carons (ā, ū, Ž...) and a
+  few tags and bios; browsers fetch it only on pages showing such a character. Greek,
+  CJK, symbols and emoji still fall back to the system font, as they did with Google.
+- **Not yet:** HSTS (add once HTTPS works on
   the subdomain), analytics (none for now).
 - **Setup on the host (done by hand):** point the domain at the host and at the site
   folder, turn on SSL once it resolves, add an SSH key for deploys, and set up the

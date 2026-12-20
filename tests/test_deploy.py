@@ -16,6 +16,8 @@ import serve
 from tests import fixtures as fx
 
 ROOT = Path(__file__).resolve().parent.parent
+# The font files style.css asks for: Latin and Latin Extended for each family.
+FONTS = ("syne-latin.woff2", "syne-latin-ext.woff2", "dm-sans-latin.woff2", "dm-sans-latin-ext.woff2")
 
 
 class DeployCase(unittest.TestCase):
@@ -86,6 +88,45 @@ class AssembleTest(DeployCase):
         page.write_text(page.read_text(encoding="utf-8").replace('"/app.js"', '"/app.js?v=1"'), encoding="utf-8")
         with self.assertRaises(SystemExit):
             self.assemble()
+
+    def fake_fonts(self):
+        """Stand-in font files under the names style.css uses, plus a licence."""
+        fonts = self.w / "site" / "fonts"
+        shutil.rmtree(fonts, ignore_errors=True)
+        fonts.mkdir()
+        for name in FONTS:
+            (fonts / name).write_bytes(name.encode())
+        (fonts / "OFL-Syne.txt").write_text("licence", encoding="utf-8")
+        return fonts
+
+    def test_fonts_are_hashed_and_css_points_at_them(self):
+        """.htaccess caches .woff2 for a year as immutable, so font names must change with content."""
+        fonts = self.fake_fonts()
+        _, names = self.assemble()
+        dist = self.w / "dist"
+        css = (dist / names["style.css"]).read_text(encoding="utf-8")
+        for name in FONTS:
+            out = names[f"fonts/{name}"]
+            self.assertRegex(out, r"^[\w-]+\.[0-9a-f]{10}\.woff2$")
+            self.assertEqual((dist / "fonts" / out).read_bytes(), (fonts / name).read_bytes())
+            self.assertIn(f'url("/fonts/{out}")', css)
+            self.assertNotIn(f"/fonts/{name}", css)
+            self.assertFalse((dist / "fonts" / name).exists())
+        self.assertEqual((dist / "fonts" / "OFL-Syne.txt").read_text(encoding="utf-8"), "licence")
+        # A changed font changes its own name and style.css's, nothing else.
+        (fonts / "syne-latin.woff2").write_bytes(b"new")
+        _, again = self.assemble()
+        self.assertNotEqual(names["fonts/syne-latin.woff2"], again["fonts/syne-latin.woff2"])
+        self.assertEqual(names["fonts/dm-sans-latin.woff2"], again["fonts/dm-sans-latin.woff2"])
+        self.assertNotEqual(names["style.css"], again["style.css"])
+        self.assertEqual(names["app.js"], again["app.js"])
+
+    def test_css_referring_to_a_missing_font_stops(self):
+        fonts = self.fake_fonts()
+        (fonts / "syne-latin.woff2").unlink()
+        with self.assertRaises(SystemExit) as e:
+            self.assemble()
+        self.assertIn("syne-latin.woff2", str(e.exception))
 
 
 class PublishGuardTest(DeployCase):
@@ -159,6 +200,9 @@ class UploadTest(DeployCase):
         self.assertLess(data_mv, hashed)
         self.assertLess(hashed, swap)
         self.assertIn(f"head -n -{deploy.KEEP_VERSIONS}", flat[swap])
+        self.assertIn("-path 'public_html/site/fonts/*.woff2'", flat[swap])  # old hashed fonts go too
+        if names.get("fonts/syne-latin.woff2"):
+            self.assertLess(idx(r"scp -r -q .*fonts user@host:public_html/site/$"), swap)
         self.assertTrue(all(c[0] in ("ssh", "scp") for c in cmds))
 
     def test_existing_data_folder_is_not_reuploaded(self):
@@ -199,6 +243,40 @@ class HostingTest(unittest.TestCase):
         self.assertEqual(csp["frame-ancestors"], ["'none'"])
         self.assertEqual(csp["base-uri"], ["'none'"])
         self.assertNotIn("'unsafe-inline'", csp["style-src"])  # only style attributes get it
+
+    def test_csp_allows_no_other_hosts(self):
+        """Fonts are self-hosted: the page loads nothing from Google or anywhere else."""
+        csp = serve.host_csp()
+        allowed = {"'self'", "'none'", "'unsafe-inline'", "data:"}
+        for d in csp.split(";"):
+            if d.strip():
+                self.assertLessEqual(set(d.split()[1:]), allowed, d)
+        self.assertNotIn("google", csp.lower())
+
+
+class SiteFontsTest(unittest.TestCase):
+    """The self-hosted fonts style.css asks for are in site/fonts/, with their licences."""
+
+    def test_fonts_and_licences_are_there(self):
+        css = (ROOT / "site" / "style.css").read_text(encoding="utf-8")
+        wanted = set(re.findall(r'url\("/fonts/([\w.-]+\.woff2)"\)', css))
+        self.assertEqual(wanted, set(FONTS))
+        for name in wanted:
+            data = (ROOT / "site" / "fonts" / name).read_bytes()
+            self.assertEqual(data[:4], b"wOF2", name)
+        for lic in ("OFL-Syne.txt", "OFL-DMSans.txt"):
+            self.assertIn("SIL OPEN FONT LICENSE", (ROOT / "site" / "fonts" / lic).read_text(encoding="utf-8"))
+        self.assertEqual(css.count("font-display: swap"), len(FONTS))
+        # Each family covers macrons (Marble Bār) through its Latin Extended file.
+        for family, ext in (("Syne", "syne-latin-ext"), ('"DM Sans"', "dm-sans-latin-ext")):
+            rule = re.search(rf'font-family: {family};[^}}]*/fonts/{ext}\.woff2[^}}]*}}', css)
+            self.assertTrue(rule, ext)
+            self.assertIn("U+0100-02BA", rule.group(0))
+
+    def test_page_loads_nothing_from_google(self):
+        page = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("googleapis", page)
+        self.assertNotIn("gstatic", page)
 
 
 if __name__ == "__main__":

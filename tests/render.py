@@ -17,8 +17,8 @@ URL (query and artist path) are shown as text, never injected as markup.
 
 The pages are the real site/ files served by serve.py's handler, with data built from the
 invented dataset in tests/fixtures.py at a fixed time, so screenshots only change when
-the site, build.py or the fixtures change. Fonts come from Google Fonts, as on the live
-site: run online, or every screenshot will differ.
+the site, build.py or the fixtures change. Fonts are self-hosted (site/fonts/), as on
+the live site, so the tests run offline.
 
 The browser is Microsoft Edge (part of Windows) or Chrome, headless, driven over the
 DevTools protocol with the standard library (a minimal WebSocket client below). Set
