@@ -3,7 +3,7 @@
     py tests/cover.py            the unit tests
     py tests/cover.py --render   the unit tests, then the render tests in the same
                                  measurement (they run build.py and serve.py through a
-                                 browser), plus site/app.js coverage from the browser
+                                 browser), plus site/js/ coverage from the browser
 
 Prints a table per file, missed lines included, and writes an HTML report to
 tests/coverage/index.html (not committed). This is a dev-only tool: it needs coverage.py

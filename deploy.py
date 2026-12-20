@@ -11,8 +11,10 @@ stored or asked for here (ssh itself asks if it needs one).
 
 What dist/ holds:
   index.html           site/index.html, pointing at the hashed files below
-  app.<hash>.js        site/app.js        } named by a hash of their contents, so
-  style.<hash>.css     site/style.css     } browsers can cache them for a year
+  js/<hash>/           site/js/, the modules: the folder is named by a hash of them all,
+                       and their imports are relative, so they work unchanged
+  style.<hash>.css     site/style.css, named by a hash of its contents
+                       (names that change with the content let browsers cache for a year)
   fonts/               site/fonts/: each .woff2 named by a hash of its contents too
                        (style.css's /fonts/ URLs rewritten to match), licences as they are
   .htaccess, robots.txt  from hosting/
@@ -238,18 +240,15 @@ def assemble():
                 out = names[f"fonts/{name}"] = hashed(name, data)
             with open(os.path.join(DIST, "fonts", out), "wb") as f:
                 f.write(data)
-    for name in ("app.js", "style.css"):
-        with open(os.path.join(SITE, name), "rb") as f:
-            data = f.read()
-        if name == "style.css":
-            data = hash_font_urls(data.decode("utf-8"), names).encode("utf-8")
-        names[name] = hashed(name, data)
-        with open(os.path.join(DIST, names[name]), "wb") as f:
-            f.write(data)
-        ref = f'"/{name}"'
-        if page.count(ref) != 1:
-            sys.exit(f"site/index.html should refer to {ref} exactly once")
-        page = page.replace(ref, f'"/{names[name]}"')
+    with open(os.path.join(SITE, "style.css"), "rb") as f:
+        css = hash_font_urls(f.read().decode("utf-8"), names).encode("utf-8")
+    names["style.css"] = hashed("style.css", css)
+    with open(os.path.join(DIST, names["style.css"]), "wb") as f:
+        f.write(css)
+    if page.count('"/style.css"') != 1:
+        sys.exit('site/index.html should refer to "/style.css" exactly once')
+    page = page.replace('"/style.css"', f'"/{names["style.css"]}"')
+    names["js"], page = copy_modules(page)
     with open(os.path.join(DIST, "index.html"), "w", encoding="utf-8", newline="\n") as f:
         f.write(page)
     for name in os.listdir(HOSTING):
@@ -260,20 +259,41 @@ def assemble():
     files = sum(len(fs) for _, _, fs in os.walk(DIST))
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(DIST) for f in fs)
     print(f"dist/: {files} files, {size / 1024 / 1024:.1f} MB (data version {version}; "
-          f"{names['app.js']}, {names['style.css']})")
+          f"{names['js']}/, {names['style.css']})")
     return version, names
+
+
+def copy_modules(page):
+    """Copy site/js/ to dist/js/<hash>/, the hash covering every module, and point
+    index.html's /js/ URLs there. Returns the folder (js/<hash>) and the page."""
+    folder = os.path.join(SITE, "js")
+    modules = {}
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name), "rb") as f:
+            modules[name] = f.read()
+    digest = hashlib.sha256(b"".join(n.encode() + b"\0" + d + b"\0" for n, d in modules.items())).hexdigest()[:10]
+    if page.count('<script type="module" src="/js/main.js">') != 1:
+        sys.exit('site/index.html should load "/js/main.js" as a module exactly once')
+    if missing := sorted(set(re.findall(r'"/js/([^"]*)"', page)) - set(modules)):
+        sys.exit(f"site/index.html refers to modules that aren't in site/js/: {', '.join(missing)}")
+    os.makedirs(os.path.join(DIST, "js", digest))
+    for name, data in modules.items():
+        with open(os.path.join(DIST, "js", digest, name), "wb") as f:
+            f.write(data)
+    return f"js/{digest}", page.replace('"/js/', f'"/js/{digest}/')
 
 
 # What upload() puts into ssh arguments and remote shell commands (review S4). The
 # remote shell sees these unquoted, so only plain names get through.
 VERSION_RE = re.compile(r"\d{8}T\d{6}")  # a build folder, as build.py names them
+JS_FOLDER_RE = re.compile(r"js/[0-9a-f]{10}")  # the modules' folder, as copy_modules names it
 # A folder under the home folder: plain segments, no ".", "..", "~" or leading "/" or "-".
 REMOTE_SEGMENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 # [user@]host or an ssh config alias; never starts with "-", which ssh would read as an option.
 HOST_RE = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9_][A-Za-z0-9.-]*")
 
 
-def check_upload_inputs(host, remote, version):
+def check_upload_inputs(host, remote, version, js_folder="js/0000000000"):
     """Stop before any ssh or scp call if an input could change what the remote
     commands do (they include rm -rf and find -delete)."""
     problems = []
@@ -285,6 +305,8 @@ def check_upload_inputs(host, remote, version):
                         f"like {DEFAULT_DIR} (no '..', '~', spaces or a leading '/')")
     if not (isinstance(version, str) and VERSION_RE.fullmatch(version)):
         problems.append(f"data version {version!r}: expected a build folder name like 20261220T101500")
+    if not (isinstance(js_folder, str) and JS_FOLDER_RE.fullmatch(js_folder)):
+        problems.append(f"modules folder {js_folder!r}: expected js/ and a 10-character hash")
     if problems:
         sys.exit("Not uploading:\n  " + "\n  ".join(problems))
 
@@ -301,7 +323,7 @@ def upload(host, remote, version, names):
     ssh, scp = shutil.which("ssh"), shutil.which("scp")
     if not (ssh and scp):
         sys.exit("ssh and scp are needed (Windows: Settings > Optional features > OpenSSH Client)")
-    check_upload_inputs(host, remote, version)
+    check_upload_inputs(host, remote, version, names["js"])
     data = f"{remote}/data/build"
     have = run([ssh, host, f"mkdir -p {data} && test -d {data}/{version} && echo have || echo need"],
                capture=True).strip()
@@ -314,8 +336,10 @@ def upload(host, remote, version, names):
         run([ssh, host, f"chmod -R u=rwX,go=rX {data}/{version}.part && mv {data}/{version}.part {data}/{version}"])
     else:
         print(f"data/build/{version} is already on the host")
-    top = [os.path.join(DIST, n) for n in (names["app.js"], names["style.css"], ".htaccess", "robots.txt")]
+    top = [os.path.join(DIST, n) for n in (names["style.css"], ".htaccess", "robots.txt")]
     run([scp, "-q"] + top + [f"{host}:{remote}/"])
+    run([scp, "-r", "-q", os.path.join(DIST, "js"), f"{host}:{remote}/"])
+    run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/js"])
     if os.path.isdir(os.path.join(DIST, "fonts")):
         run([scp, "-r", "-q", os.path.join(DIST, "fonts"), f"{host}:{remote}/"])
         run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/fonts"])
@@ -330,8 +354,11 @@ def upload(host, remote, version, names):
         f"mv {remote}/index.html.part {remote}/index.html",
         # Newest two data folders stay (a page open during a deploy keeps working).
         f"cd {data} && (ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -{KEEP_VERSIONS} | xargs -r rm -rf)",
+        # app.*.js: the single script before the modules (Dec 2026).
         f"cd ~ && find {remote} -maxdepth 2 -type f \\( -name 'app.*.js' -o -name 'style.*.css' "
         f"-o -path '{remote}/fonts/*.woff2' \\) -mtime +7 -delete",
+        # Module folders from earlier deploys; never this deploy's, however old it is.
+        f"find {remote}/js -mindepth 1 -maxdepth 1 -type d ! -name {names['js'][3:]} -mtime +7 -exec rm -rf {{}} +",
     ])])
     print(f"published data version {version}")
 

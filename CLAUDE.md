@@ -29,7 +29,8 @@ live.
   folder with `core.json` and 256 `details/NN.json` shards (styles, airplay, related
   artists with reasons). Builds are deterministic apart from time-based fields.
 - `site/`: the Topsoil site (look in readme, Design), fetching `/data/build/`, with
-  clean URLs; mockups in `site/design/`. Run `py serve.py` and open
+  clean URLs; mockups in `site/design/`. Code is ES modules in `site/js/` (entry
+  `main.js`); write HTML only with `html.js`'s escaping `html` template. Run `py serve.py` and open
   http://127.0.0.1:8765/ (it serves site/ and data/build/ like the host does).
 - `deploy.py`: assembles `dist/` (site with hashed file names, `hosting/` files, latest
   build) and uploads it over SSH (`--upload --host user@host`). Never upload without

@@ -8,8 +8,22 @@
 <meta name="theme-color" content="#f3f3f0" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121117" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 0h16v6.4L6.4 16H0z' fill='%23ff6a4d'/%3E%3C/svg%3E">
-<!-- deploy.py renames these two files with a hash of their contents; serve.py sends them uncached. -->
+<!-- deploy.py renames style.css with a hash of its contents, and puts js/ in a folder
+     named by a hash of all its files; serve.py sends them uncached. The preloads fetch
+     every module at once, not each only after the module importing it. -->
 <link rel="stylesheet" href="/style.css">
+<link rel="modulepreload" href="/js/main.js">
+<link rel="modulepreload" href="/js/data.js">
+<link rel="modulepreload" href="/js/html.js">
+<link rel="modulepreload" href="/js/model.js">
+<link rel="modulepreload" href="/js/router.js">
+<link rel="modulepreload" href="/js/marks.js">
+<link rel="modulepreload" href="/js/cards.js">
+<link rel="modulepreload" href="/js/combobox.js">
+<link rel="modulepreload" href="/js/search.js">
+<link rel="modulepreload" href="/js/home.js">
+<link rel="modulepreload" href="/js/explore.js">
+<link rel="modulepreload" href="/js/artist.js">
 </head>
 <body>
 <header>
@@ -24,6 +38,6 @@
 <main id="view"></main>
 <footer id="foot"></footer>
 <div id="announce" class="visually-hidden" role="status" aria-live="polite"></div>
-<script src="/app.js"></script>  <!-- loads the data: /data/build/home.json first -->
+<script type="module" src="/js/main.js"></script>  <!-- loads the data: /data/build/home.json first -->
 </body>
 </html>

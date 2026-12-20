@@ -1,7 +1,7 @@
-"""The explore page's rules, written again in Python from the readme and app.js comments,
-so the render suite can check the page's results against them (review: test gaps, site
-logic). app.js is due to be split into modules (K2); these checks pin down what the
-explore list shows, in what order, before that happens.
+"""The explore page's rules, written again in Python from the readme and the comments in
+site/js (explore.js, model.js), so the render suite can check the page's results against
+them (review: test gaps, site logic). They pinned down what the explore list shows, in
+what order, before app.js was split into modules (K2), and still do.
 
 expected(core, now, query) gives the slugs the page should list, in order.
 """
@@ -10,8 +10,8 @@ import json
 import math
 import urllib.parse
 
-PAGE_SIZE = 50  # app.js PAGE_SIZE
-STATES = {"ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"}  # app.js STATE_NAMES
+PAGE_SIZE = 50  # explore.js PAGE_SIZE
+STATES = {"ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"}  # model.js STATE_NAMES
 
 
 def artists(core):

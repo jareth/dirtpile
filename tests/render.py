@@ -6,15 +6,15 @@ light and dark mode, screenshotted and compared with approved baselines.
     py tests/render.py --only artist   only screens whose name contains "artist"
     py tests/render.py --real          the real build (data/build) instead: checks only, no
                                        baselines (the data changes with every crawl)
-    py tests/render.py --coverage      also record which parts of site/app.js ran, in
-                                       tests/render/output/app-js-coverage.html
+    py tests/render.py --coverage      also record which parts of site/js/ ran, in
+                                       tests/render/output/js-coverage.html
 
 Each screen is also checked, whatever the baseline says:
   - no JavaScript errors, failed requests or console errors
   - nothing wider than the viewport (no sideways scrolling)
   - the page background is the right colour for light or dark mode
   - the screen's own content is there (a heading, results, the suggestion list...)
-and once per run, site/app.js shardOf agrees with build.py shard_of, and values from the
+and once per run, site/js shardOf agrees with build.py shard_of, and values from the
 URL (query and artist path) are shown as text, never injected as markup.
 
 The pages are the real site/ files served by serve.py's handler, with data built from the
@@ -100,19 +100,23 @@ PIXEL_TOLERANCE = 40      # per colour channel, for anti-aliasing differences
 MAX_CHANGED = 0.001       # share of pixels that may differ before a screenshot fails
 
 
-# ---------------------------------------------------------------- app.js coverage
+# ---------------------------------------------------------------- site/js coverage
 
 class JsCoverage:
-    """Which parts of site/app.js the run executed: V8's block coverage over DevTools,
-    collected before every page load (a load starts a fresh script) and combined."""
+    """Which parts of the site's modules (site/js/) the run executed: V8's block coverage
+    over DevTools, collected before every page load (a load starts fresh scripts) and
+    combined."""
 
     def __init__(self, dt):
-        with open(os.path.join(ROOT, "site", "app.js"), encoding="utf-8", newline="") as f:
-            self.src = f.read()
-        # V8 offsets count UTF-16 units; they match str indexes while app.js has no
-        # characters outside the BMP.
-        assert all(ord(c) <= 0xFFFF for c in self.src), "app.js has characters outside the BMP"
-        self.ran = 0  # bit i set: character i ran at least once
+        folder = os.path.join(ROOT, "site", "js")
+        self.src = {}
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8", newline="") as f:
+                self.src[name] = f.read()
+            # V8 offsets count UTF-16 units; they match str indexes while the code has no
+            # characters outside the BMP.
+            assert all(ord(c) <= 0xFFFF for c in self.src[name]), f"{name} has characters outside the BMP"
+        self.ran = dict.fromkeys(self.src, 0)  # bit i set: character i ran at least once
         self.loads = 0
         self.dt = dt
         self.call = dt.call
@@ -126,11 +130,12 @@ class JsCoverage:
         return self.call(method, **params)
 
     def take(self):
-        n = len(self.src)
         for script in self.call("Profiler.takePreciseCoverage")["result"]:
-            if urllib.parse.urlsplit(script["url"]).path != "/app.js":
+            folder, _, name = urllib.parse.urlsplit(script["url"]).path.rpartition("/")
+            if folder != "/js" or name not in self.src:
                 continue
-            self.loads += 1
+            self.loads += name == "main.js"
+            n = len(self.src[name])
             # The innermost range covering a character gives its count: paint the
             # ranges largest first, so the smaller ones inside them win.
             ranges = sorted((r for fn in script["functions"] for r in fn["ranges"]),
@@ -139,44 +144,70 @@ class JsCoverage:
             for r in ranges:
                 a, b = r["startOffset"], min(r["endOffset"], n)
                 arr[a:b] = (b"\x01" if r["count"] else b"\x00") * (b - a)
-            self.ran |= int.from_bytes(arr, "little")
+            self.ran[name] |= int.from_bytes(arr, "little")
 
     def report(self):
         """Lines of code (not blank, not comments) that ran in full, the lines that
-        didn't, and an HTML copy of app.js with what never ran marked."""
+        didn't ("file:line"), and an HTML copy of the code with what never ran marked."""
         self.take()
-        ran = self.ran.to_bytes(len(self.src), "little") if self.src else b""
-        lines, missed, pos = 0, [], 0
-        for no, line in enumerate(self.src.split("\n"), 1):
-            code = line.strip()
-            if code and not code.startswith("//"):
-                lines += 1
-                if any(not ran[pos + i] for i, c in enumerate(line) if not c.isspace()):
-                    missed.append(no)
-            pos += len(line) + 1
-        parts, i = [], 0
-        while i < len(self.src):
-            j = i
-            while j < len(self.src) and ran[j] == ran[i]:
-                j += 1
-            text = html.escape(self.src[i:j])
-            parts.append(text if ran[i] else f"<mark>{text}</mark>")
-            i = j
-        spans, start = [], None
-        for a, b in zip(missed, missed[1:] + [None]):
-            start = start or a
-            if b != a + 1:
-                spans.append(f"{start}" if start == a else f"{start}-{a}")
-                start = None
-        path = os.path.join(OUTPUT, "app-js-coverage.html")
+        total, missed, sections = 0, [], []
+        for name, src in self.src.items():
+            ran = self.ran[name].to_bytes(len(src), "little") if src else b""
+            lines, mine, pos = 0, [], 0
+            for no, line in enumerate(src.split("\n"), 1):
+                code = line.strip()
+                if code and not code.startswith("//"):
+                    lines += 1
+                    if any(not ran[pos + i] for i, c in enumerate(line) if not c.isspace()):
+                        mine.append(no)
+                pos += len(line) + 1
+            parts, i = [], 0
+            while i < len(src):
+                j = i
+                while j < len(src) and ran[j] == ran[i]:
+                    j += 1
+                text = html.escape(src[i:j])
+                parts.append(text if ran[i] else f"<mark>{text}</mark>")
+                i = j
+            total += lines
+            missed += [f"{name}:{no}" for no in mine]
+            sections.append(f"<h2>{name}: {lines - len(mine)} of {lines} lines"
+                            f"{', not in full: ' + spans(mine) if mine else ''}</h2><pre>{''.join(parts)}</pre>")
+        path = os.path.join(OUTPUT, "js-coverage.html")
         with open(path, "w", encoding="utf-8") as f:
-            f.write("<!doctype html><meta charset=utf-8><title>app.js coverage</title><style>"
-                    "body{font:13px/1.45 Consolas,monospace;margin:1em}pre{counter-reset:l}"
+            f.write("<!doctype html><meta charset=utf-8><title>site/js coverage</title><style>"
+                    "body{font:13px/1.45 Consolas,monospace;margin:1em}h2{font-size:14px;margin:2em 0 .5em}"
                     "mark{background:#fbb}</style>"
-                    f"<p>{lines - len(missed)} of {lines} lines of code ran in full, over {self.loads} page "
-                    f"loads. Code that never ran is marked. Lines not run in full: {', '.join(spans)}</p>"
-                    f"<pre>{''.join(parts)}</pre>")
-        return lines, missed, path
+                    f"<p>{total - len(missed)} of {total} lines of code ran in full, over {self.loads} page "
+                    f"loads. Code that never ran is marked.</p>" + "".join(sections))
+        return total, missed, path
+
+
+def spans(numbers):
+    """[1, 2, 3, 7] -> "1-3, 7"."""
+    out, start = [], None
+    for a, b in zip(numbers, numbers[1:] + [None]):
+        start = start or a
+        if b != a + 1:
+            out.append(f"{start}" if start == a else f"{start}-{a}")
+            start = None
+    return ", ".join(out)
+
+
+# ---------------------------------------------------------------- the page's modules
+
+# In page expressions, `app.data`, `app.model`, `app.router` and `app.search` are the
+# page's own modules: the same instances the page uses, so changes to their data show.
+APP_MODULES = ("data", "model", "router", "search")
+APP_IMPORT = ("const app = Object.fromEntries(await Promise.all(%s.map(async m => [m, await import("
+              "new URL(m + '.js', document.querySelector('script[type=module]').src))])));" % json.dumps(APP_MODULES))
+# The page has loaded home.json and started (main.js fills in the footer then).
+APP_READY = "document.getElementById('foot').textContent !== ''"
+
+
+def app_js(dt, expression):
+    """The value of expression in the page, with `app` (above) in scope."""
+    return dt.js(f"(async () => {{ {APP_IMPORT} return ({expression}); }})()", await_promise=True)
 
 
 # ---------------------------------------------------------------- WebSocket + DevTools
@@ -373,7 +404,7 @@ def inflight(dt):
 
 def problems_in_events(events):
     """Errors seen while a screen loaded. A request that failed and then succeeded on a
-    retry is not one: app.js retries dropped connections, which serve.py sometimes has."""
+    retry is not one: the page retries dropped connections, which serve.py sometimes has."""
     urls, ok, failed, out = {}, set(), [], []
     for e in events:
         m, p = e.get("method"), e.get("params", {})
@@ -528,36 +559,37 @@ def hostile_urls():
 
 
 def parity_problems(dt):
-    """freshness() and REASONS in app.js against freshness() and reason_text() in
+    """freshness() and REASONS in site/js/model.js against freshness() and reason_text() in
     build.py, which pick the home page's fresh list and word build.py --show."""
     problems = []
-    dt.js("loadCore()", await_promise=True)
-    now = datetime.fromisoformat(dt.js("X.builtAt"))
-    rows = dt.js("ARTISTS.map(a => [a, freshness(a)])")
+    app_js(dt, "app.data.loadCore()")
+    now = datetime.fromisoformat(app_js(dt, "app.data.site.home.builtAt"))
+    rows = app_js(dt, "app.data.site.artists.map(a => [a, app.model.freshness(a)])")
     for a, js in rows:
         py = build.freshness(a, now)
         if abs(py - js) > 1e-9:
-            problems.append(f"freshness of {a['slug']}: app.js {js:.6f}, build.py {py:.6f}")
+            problems.append(f"freshness of {a['slug']}: model.js {js:.6f}, build.py {py:.6f}")
     if not rows:
         problems.append("no artists loaded to compare freshness")
-    for code in range(dt.js("REASONS.length")):
-        js = dt.js(f"REASONS[{code}]('ARG', 'This Act', 'Other Act')")
+    for code in range(app_js(dt, "app.model.REASONS.length")):
+        js = app_js(dt, f"app.model.REASONS[{code}]('ARG', 'This Act', 'Other Act')")
         py = build.reason_text(code, "ARG", "This Act", "Other Act")
         if js != py:
-            problems.append(f"reason {code}: app.js {js!r}, build.py {py!r}")
+            problems.append(f"reason {code}: model.js {js!r}, build.py {py!r}")
     return problems[:8]
 
 
 # Added to the loaded data in the page: an artist, a linked-only artist and a detail
 # record with markup in every field the pages show (review: test gaps, escaping).
 HOSTILE_SETUP = """(async () => {
+  const { loadCore, site, detailShards, shardOf } = app.data;
   await loadCore();
   const H = %s;
-  const a = { ...ARTISTS[0], slug: 'hostile-act', name: H + ' Name', region: H + 'Town', state: 'QLD',
+  const a = { ...site.artists[0], slug: 'hostile-act', name: H + ' Name', region: H + 'Town', state: 'QLD',
     genres: [H + 'Genre'], tags: [H + 'tag', 'indie'], inferred: [{ term: H + 'inf', weight: 0.5, via: H + 'Via' }] };
-  ARTISTS.push(a); A.set(a.slug, a);
-  X.stubs['hostile-stub'] = H + 'Stub';
-  shards.set(shardOf('hostile-act'), Promise.resolve({ 'hostile-act': {
+  site.artists.push(a); site.bySlug.set(a.slug, a);
+  site.home.stubs['hostile-stub'] = H + 'Stub';
+  detailShards.set(shardOf('hostile-act'), Promise.resolve({ 'hostile-act': {
     summary: H + 'summary', soundsLike: [H + 'like'], links: { [H + 'site']: 'https://x.example/' + H },
     related: [[0, 50, [0], [2, H + 'reason']], ['hostile-stub', 40, [1]]] } }));
   return true;
@@ -569,13 +601,13 @@ def hostile_names(dt, base):
     marker = XSS + "\"&'"
     probe = f"!!(window.__xss || document.getElementById({json.dumps(XSS_ID)}))"
     dt.call("Page.navigate", url=base + "/")
-    wait_for(dt, "typeof loadCore === 'function'")
-    dt.js(HOSTILE_SETUP, await_promise=True)
+    wait_for(dt, APP_READY)
+    app_js(dt, HOSTILE_SETUP)
     problems = []
     for path, shows in ((f"/explore?style={urllib.parse.quote(marker + 'tag')}", marker + " Name"),
                         ("/artist/hostile-act", marker + " Name"),
                         ("/artist/hostile-stub", marker + "Stub")):
-        dt.js(f"go({json.dumps(path)})")  # in the page, so the added data stays
+        app_js(dt, f"app.router.go({json.dumps(path)})")  # in the page, so the added data stays
         if not wait_for(dt, f"document.querySelector('#view').textContent.includes({json.dumps(shows)})"):
             problems.append(f"{path}: the name didn't show as text")
         dt.pump(0.3)
@@ -713,7 +745,7 @@ def controls(dt, base):
         if not check("!document.querySelector('#suggest').hidden && document.querySelectorAll('#suggest li').length > 2",
                      "start box suggestions didn't show"):
             continue
-        hashes = dt.js("shown.map(e => e.hash)")
+        hashes = app_js(dt, "app.search.suggestions('a').map(e => e.href)")
         if how == "keys":
             press(dt, "ArrowDown")
             press(dt, "ArrowDown")
@@ -731,14 +763,14 @@ def controls(dt, base):
     type_into(dt, "#start", "a")
     check("!document.querySelector('#suggest').hidden", "start box suggestions didn't show")
     # A real Escape also clears a search box (the browser's own default), which hides the
-    # list anyway; a page event has no default, so only app.js's handling can close it.
+    # list anyway; a page event has no default, so only the page's handling can close it.
     dt.js("document.querySelector('#start').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
     check("document.querySelector('#suggest').hidden && document.querySelector('#start').value === 'a'"
           " && location.pathname === '/'", "Escape didn't close the start box")
 
     # Artist page: the info button, the related filter and the trail.
-    dt.js("loadCore()", await_promise=True)
-    slug = dt.js("ARTISTS.find(a => a.inferred.length).slug")
+    app_js(dt, "app.data.loadCore()")
+    slug = app_js(dt, "app.data.site.artists.find(a => a.inferred.length).slug")
     dt.call("Page.navigate", url=f"{base}/artist/{urllib.parse.quote(slug)}")
     if check("!!document.querySelector('#view .info')", f"/artist/{slug}: no info button"):
         dt.js("document.querySelector('#view .info').click()")
@@ -746,7 +778,7 @@ def controls(dt, base):
         dt.js("document.querySelector('#view .info').click()")
         check("document.querySelector('#derived-info').hidden", "info button didn't close its panel")
     found = False
-    for slug in dt.js("ARTISTS.slice(0, 30).map(a => a.slug)"):
+    for slug in app_js(dt, "app.data.site.artists.slice(0, 30).map(a => a.slug)"):
         dt.call("Page.navigate", url=f"{base}/artist/{urllib.parse.quote(slug)}")
         if wait_for(dt, "!!document.querySelector('#view h1')", timeout=10) and dt.js("!!document.querySelector('.rel-filter')"):
             found = True
@@ -774,9 +806,9 @@ def load_errors(dt, base):
     """When the data can't be loaded the page says so, rather than staying on Loading."""
     problems = []
     dt.call("Network.setCacheDisabled", cacheDisabled=True)
-    dt.js("loadCore()", await_promise=True)
-    slug = dt.js("ARTISTS[0].slug")
-    shard = dt.js(f"shardOf({json.dumps(slug)})")
+    app_js(dt, "app.data.loadCore()")
+    slug = app_js(dt, "app.data.site.artists[0].slug")
+    shard = app_js(dt, f"app.data.shardOf({json.dumps(slug)})")
     for blocked, path in (("*/home.json", "/"), ("*/core.json", "/explore?style=indie"),
                           (f"*/details/{shard}.json", f"/artist/{urllib.parse.quote(slug)}")):
         dt.call("Network.setBlockedURLs", urls=[blocked])
@@ -862,7 +894,7 @@ def main():
     ap.add_argument("--update", action="store_true", help="save this run's screenshots as the baselines")
     ap.add_argument("--only", help="only screens whose name contains this")
     ap.add_argument("--real", action="store_true", help="use the real build in data/build (checks only)")
-    ap.add_argument("--coverage", action="store_true", help="record which parts of site/app.js ran")
+    ap.add_argument("--coverage", action="store_true", help="record which parts of site/js/ ran")
     args = ap.parse_args()
     if args.real and args.update:
         sys.exit("--update applies to the fixture data only")
@@ -908,12 +940,12 @@ def main():
         # The shard hash must match between Python and JavaScript, or artist pages load
         # the wrong detail file.
         dt.call("Page.navigate", url=base + "/")
-        wait_for(dt, "typeof shardOf === 'function'")
+        wait_for(dt, APP_READY)
         slugs = ["moss-arcade", "a", "the-extraordinarily-long-named-collective", "reneé-x", "zz-top-99"]
-        js = dt.js(f"{json.dumps(slugs)}.map(shardOf)")
+        js = app_js(dt, f"{json.dumps(slugs)}.map(app.data.shardOf)")
         py = [build.shard_of(s) for s in slugs]
         shard_ok = js == py
-        print(f"{'ok  ' if shard_ok else 'FAIL'} shardOf (app.js) matches shard_of (build.py)"
+        print(f"{'ok  ' if shard_ok else 'FAIL'} shardOf (data.js) matches shard_of (build.py)"
               + ("" if shard_ok else f": {js} vs {py}"))
         parity = parity_problems(dt)
         shard_ok = shard_ok and not parity
@@ -984,7 +1016,7 @@ def main():
 
         if coverage:
             lines, missed, cov_path = coverage.report()
-            print(f"app.js coverage: {lines - len(missed)} of {lines} lines of code ran in full "
+            print(f"site/js coverage: {lines - len(missed)} of {lines} lines of code ran in full "
                   f"({(lines - len(missed)) / lines:.0%}). See {os.path.relpath(cov_path, ROOT)}")
 
         if not args.real:

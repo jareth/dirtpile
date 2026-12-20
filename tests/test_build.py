@@ -58,7 +58,7 @@ class TextTest(unittest.TestCase):
         self.assertEqual(len(build.review_dates([a, dup], dropped, [a])), 2)
 
     def test_shard_of(self):
-        # FNV-1a; site/app.js shardOf must agree (the render tests check it in a browser).
+        # FNV-1a; site/js/data.js shardOf must agree (the render tests check it in a browser).
         self.assertEqual(build.shard_of(""), f"{0x811C9DC5 % 256:02x}")
         self.assertRegex(build.shard_of("moss-arcade"), r"^[0-9a-f]{2}$")
         shards = {build.shard_of(f"artist-{i}") for i in range(2000)}

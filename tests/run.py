@@ -26,11 +26,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STAMP = os.path.join(ROOT, "tests", ".last-pass.json")
 
 # What each suite depends on: folders (walked) and files, relative to the project.
-UNIT = ["fetch.py", "page_data.py", "history.py", "crawl.py", "build.py", "deploy.py", "serve.py",
-        "report.py", "scrape_sample.py", "hosting", "site/index.html", "site/app.js", "site/style.css",
+UNIT = ["common.py", "fetch.py", "page_data.py", "history.py", "crawl.py", "build.py", "deploy.py", "serve.py",
+        "report.py", "scrape_sample.py", "hosting", "site/index.html", "site/js", "site/style.css",
         "tests"]
-RENDER = ["build.py", "serve.py", "history.py", "fetch.py", "page_data.py", "site/index.html",
-          "site/app.js", "site/style.css", "tests/render.py", "tests/fixtures.py", "tests/site_logic.py",
+RENDER = ["common.py", "build.py", "serve.py", "history.py", "fetch.py", "page_data.py", "site/index.html",
+          "site/js", "site/style.css", "tests/render.py", "tests/fixtures.py", "tests/site_logic.py",
           "tests/render/baseline"]
 SKIP_DIRS = {"__pycache__", "output", "coverage"}
 

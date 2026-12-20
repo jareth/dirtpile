@@ -362,6 +362,17 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
   region, several styles with all/any, include inferred styles, active-within, sorts),
   and artist pages with related artists, the reason for each link, and a trail of
   where you've been.
+  The code is ES modules in `site/js/` (21 Dec, review K2; it was one 650-line
+  `app.js`): `main.js` starts it; `data.js` loads the build's files; `model.js` holds
+  dates, freshness, style matching and reason wording; `router.js` handles URLs, links,
+  focus and scroll; `home.js`, `explore.js` and `artist.js` draw the pages from
+  `cards.js` and `marks.js`; `search.js` is the start box. Both boxes that suggest as
+  you type (the start box and "add a style") use one component, `combobox.js` (review
+  Q2). HTML is written only with the `html` template in `html.js`, which escapes every
+  value unless it is itself `html`, and reaches the page only through `setHTML` and
+  `addHTML`, which refuse plain strings (`tests/test_site_js.py` checks no other module
+  writes HTML). `index.html` preloads every module, so they load at once rather than
+  one level of imports at a time.
 
 ### Tests (added 20 Dec)
 
@@ -378,14 +389,16 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   files, deterministic builds, links, an empty build, unreadable raw files),
   `test_common.py` (the shared helpers), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
-  `--dist`, the CSP), `test_report.py` and `test_scrape_sample.py`.
+  `--dist`, the CSP, `.js` sent as JavaScript), `test_site_js.py` (modules preloaded,
+  imports, HTML written only through `html.js`), `test_report.py` and
+  `test_scrape_sample.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with
   the start box open, explore, explore filtered, explore with no results, an artist, an
   artist with a very long name, a linked-only artist) at desktop (1280px) and mobile
   (390px) sizes, light and dark: 32 screenshots compared with approved baselines in
   `tests/render/baseline/`. Each screen is also checked for JS and console errors,
   failed requests, sideways scrolling and the right background for the mode, and
-  `shardOf`, `freshness` and the related-artist wording in app.js are checked against
+  `shardOf`, `freshness` and the related-artist wording in site/js are checked against
   build.py. The explore list is checked against a Python model of its rules
   (`tests/site_logic.py`: place, style matching, any/all, inferred styles, the recent
   filter, every sort) on about 25 filter URLs, plus Show more and the list coming back
@@ -408,12 +421,13 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
 - **Coverage (added 20 Dec):** `py tests/cover.py` runs the unit tests under coverage.py
   (lines and branches), prints the missed lines per file and writes
   `tests/coverage/index.html`; `--render` adds the render tests and, through the
-  browser's own coverage, `tests/render/output/app-js-coverage.html` (also
+  browser's own coverage, `tests/render/output/js-coverage.html` (also
   `py tests/render.py --coverage`). coverage.py is the project's only dependency, dev
   only (`py -m pip install -r requirements-dev.txt`); nothing else needs it, and it's not
   part of `tests/run.py`. First run: Python 92%, app.js 82% of lines; after filling the
-  gaps it showed (21 Dec): Python 97%, app.js 99%. What's left is mostly `main()`
-  printing, the non-Windows lock and a few fallbacks.
+  gaps it showed (21 Dec): Python 97%, app.js 99%; the same for site/js after the module
+  split. What's left is mostly `main()` printing, the non-Windows lock and a few
+  fallbacks.
 - **Run after every change (decided 20 Dec):** `py tests/run.py` runs whichever suites
   the changes since the last passing run affect (render tests only when the site,
   build.py, serve.py or their inputs changed), and returns at once if nothing did;
@@ -461,7 +475,7 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
   then styles.
   - Fresh list: the 8 freshest artists nationally (4 on phones, hidden by CSS), worked out by the build and stored in
     home.json (`fresh`, as core rows), so it shows before core.json loads. It is the top
-    of the unfiltered explore list (`freshness()` in build.py and app.js must match), and
+    of the unfiltered explore list (`freshness()` in build.py and site/js/model.js must match), and
     its "See all" link replaces the old "See what's fresh" button. National, not
     regional: a region click already gives the local fresh list, so a regional home list
     would need a region picker and a stored preference for no real gain.
@@ -487,7 +501,7 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
     there behind the toggle; any that is set also shows as a removable chip under the
     bar, with "Clear all".
   - Sort: in the heading's count line, since it orders the list rather than filtering it.
-  - 50 artists at a time (`PAGE_SIZE` in app.js), with "Show 50 more" rather than
+  - 50 artists at a time (`PAGE_SIZE` in site/js/explore.js), with "Show 50 more" rather than
     loading on scroll, so the footer stays reachable. Back returns to the same spot,
     with the same number shown (scroll position and count kept in history.state).
 - **Artist page (in progress, 20 Dec):** two sections, this artist then related artists.
@@ -539,7 +553,7 @@ The full crawl (7,767 artists) made a single `explore.js` of 28.5 MB (4.6 MB gzi
 
 - Related artists point at core rows by position, with the score x 100 and reasons as
   codes plus a term (`[1]`, `[4, "Olivia Rodrigo"]`); the site words them (`REASONS` in
-  `app.js`, `reason_text` in `build.py`).
+  `site/js/model.js`, `reason_text` in `build.py`).
 - The shard is an FNV-1a hash of the slug, the same in Python and JS.
 - Each build goes in a new folder named by its time, and `home.json` is written last,
   so an open page never mixes two builds. The newest two folders are kept.
@@ -669,13 +683,15 @@ already paid for); Datasette and a search server (the static site already does w
 needed).
 
 - **Publishing:** crawl, then `py build.py`, then `py deploy.py --upload --host user@host`
-  (or set `TOPSOIL_SSH`). deploy.py assembles `dist/` (the site with code and styles
-  renamed by a hash of their contents, `hosting/.htaccess` and `robots.txt`, and the
+  (or set `TOPSOIL_SSH`). deploy.py assembles `dist/` (the site with styles renamed by a
+  hash of their contents and the modules in `js/<hash>/`, a folder named by a hash of
+  them all, so their relative imports work unchanged, `hosting/.htaccess` and `robots.txt`, and the
   latest build's data), checks that the data has only the fields the site publishes,
   and uploads over SSH with the user's key (Windows' ssh and scp; no password stored).
   Upload order keeps the live site whole: new data folder (temporary name, then
   renamed), hashed files, home.json, index.html. The host keeps the newest two data
-  folders.
+  folders, and drops hashed files and module folders more than a week old (never the
+  live one).
   The site folder on the host comes from `--dir` or `TOPSOIL_DIR`.
   Before any ssh or scp call, deploy.py checks its inputs, because they go unquoted
   into remote commands that include `rm -rf` (added 20 Dec): the data version must be a
@@ -710,7 +726,7 @@ needed).
   in `site/fonts/`, with `@font-face` rules (`font-display: swap`, Google's
   `unicode-range`s) at the top of `style.css`. No requests to
   Google. deploy.py names each `.woff2` by a hash of its contents and rewrites the URLs in
-  style.css, like app.js and style.css: `.htaccess` caches `.woff2` as immutable for a
+  style.css, as it does for the code and style.css: `.htaccess` caches `.woff2` as immutable for a
   year, so a replaced font must get a new name (a shorter cache time would cost every
   repeat visit a revalidation for files that almost never change). Latin Extended (added
   20 Dec) covers 11 artist names with macrons or carons (ā, ū, Ž...) and a

@@ -60,15 +60,18 @@ class AssembleTest(DeployCase):
         version, names = self.assemble()
         dist = self.w / "dist"
         self.assertEqual(version, self.version)
-        self.assertRegex(names["app.js"], r"^app\.[0-9a-f]{10}\.js$")
+        self.assertRegex(names["js"], r"^js/[0-9a-f]{10}$")
         self.assertRegex(names["style.css"], r"^style\.[0-9a-f]{10}\.css$")
-        for f in (names["app.js"], names["style.css"], "index.html", ".htaccess", "robots.txt",
+        for f in (f"{names['js']}/main.js", names["style.css"], "index.html", ".htaccess", "robots.txt",
                   "data/build/home.json", f"data/build/{version}/core.json", f"data/build/{version}/details/00.json"):
             self.assertTrue((dist / f).is_file(), f)
         page = (dist / "index.html").read_text(encoding="utf-8")
-        self.assertIn(f'"/{names["app.js"]}"', page)
-        self.assertNotIn('"/app.js"', page)
-        self.assertEqual((dist / names["app.js"]).read_bytes(), (self.w / "site" / "app.js").read_bytes())
+        self.assertIn(f'<script type="module" src="/{names["js"]}/main.js">', page)
+        self.assertEqual(re.findall(r'"/js/(?![0-9a-f]{10}/)[^"]*"', page), [])  # every module URL moved
+        modules = sorted(p.name for p in (self.w / "site" / "js").iterdir())
+        self.assertEqual(sorted(p.name for p in (dist / names["js"]).iterdir()), modules)
+        for name in modules:
+            self.assertEqual((dist / names["js"] / name).read_bytes(), (self.w / "site" / "js" / name).read_bytes())
         self.assertFalse((dist / "design").exists())  # mockups stay local
 
     def test_names_follow_content(self):
@@ -76,8 +79,13 @@ class AssembleTest(DeployCase):
         with open(self.w / "site" / "style.css", "a", encoding="utf-8") as f:
             f.write("\n/* changed */\n")
         _, second = self.assemble()
-        self.assertEqual(first["app.js"], second["app.js"])
+        self.assertEqual(first["js"], second["js"])
         self.assertNotEqual(first["style.css"], second["style.css"])
+        with open(self.w / "site" / "js" / "html.js", "a", encoding="utf-8") as f:  # any module
+            f.write("\n// changed\n")
+        _, third = self.assemble()
+        self.assertNotEqual(second["js"], third["js"])
+        self.assertEqual(second["style.css"], third["style.css"])
         self.assertEqual(deploy.hashed("a.js", b"x"), deploy.hashed("a.js", b"x"))
 
     def test_missing_build_folder_stops(self):
@@ -87,9 +95,21 @@ class AssembleTest(DeployCase):
 
     def test_index_must_refer_to_each_file_once(self):
         page = self.w / "site" / "index.html"
-        page.write_text(page.read_text(encoding="utf-8").replace('"/app.js"', '"/app.js?v=1"'), encoding="utf-8")
-        with self.assertRaises(SystemExit):
+        text = page.read_text(encoding="utf-8")
+        for broken in (text.replace('"/js/main.js"', '"/js/main.js?v=1"'),
+                       text.replace('"/style.css"', '"/style.css?v=1"')):
+            page.write_text(broken, encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                self.assemble()
+
+    def test_index_referring_to_a_missing_module_stops(self):
+        """A preload of a module that's gone would 404 on every page load."""
+        page = self.w / "site" / "index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace(
+            "</head>", '<link rel="modulepreload" href="/js/gone.js">\n</head>'), encoding="utf-8")
+        with self.assertRaises(SystemExit) as e:
             self.assemble()
+        self.assertIn("gone.js", str(e.exception))
 
     def fake_fonts(self):
         """Stand-in font files under the names style.css uses, plus a licence."""
@@ -121,7 +141,7 @@ class AssembleTest(DeployCase):
         self.assertNotEqual(names["fonts/syne-latin.woff2"], again["fonts/syne-latin.woff2"])
         self.assertEqual(names["fonts/dm-sans-latin.woff2"], again["fonts/dm-sans-latin.woff2"])
         self.assertNotEqual(names["style.css"], again["style.css"])
-        self.assertEqual(names["app.js"], again["app.js"])
+        self.assertEqual(names["js"], again["js"])
 
     def test_css_referring_to_a_missing_font_stops(self):
         fonts = self.fake_fonts()
@@ -315,11 +335,14 @@ class UploadTest(DeployCase):
         idx = lambda pat: next(i for i, c in enumerate(flat) if re.search(pat, c))
         data_part = idx(rf"scp -r -q .*{version} user@host:public_html/site/data/build/{version}\.part")
         data_mv = idx(rf"mv public_html/site/data/build/{version}\.part")
-        hashed = idx(re.escape(names["app.js"]))
+        hashed = idx(re.escape(names["style.css"]))
+        modules = idx(r"scp -r -q .*js user@host:public_html/site/$")
+        self.assertEqual(flat[modules + 1], "ssh user@host chmod -R u=rwX,go=rX public_html/site/js")
         swap = idx(r"mv public_html/site/data/build/home\.json\.part .* && mv public_html/site/index\.html\.part")
         self.assertLess(data_part, data_mv)
         self.assertLess(data_mv, hashed)
         self.assertLess(hashed, swap)
+        self.assertLess(modules, swap)
         self.assertIn(f"head -n -{deploy.KEEP_VERSIONS}", flat[swap])
         self.assertIn("-path 'public_html/site/fonts/*.woff2'", flat[swap])  # old hashed fonts go too
         if names.get("fonts/syne-latin.woff2"):
@@ -345,11 +368,17 @@ class UploadTest(DeployCase):
         """The cleanup runs find -delete on the host: it must never reach the live page,
         .htaccess, data or files from this deploy."""
         cmds, _, _ = self.upload()
-        find = next(" ".join(c) for c in cmds if "-delete" in " ".join(c)).split(" && ")[-1]
+        steps = next(" ".join(c) for c in cmds if "-delete" in " ".join(c)).split(" && ")
+        find = next(p for p in steps if "-delete" in p)
         self.assertIn("-maxdepth 2 -type f", find)
         self.assertIn("-mtime +7 -delete", find)
         patterns = re.findall(r"-(?:name|path) '([^']+)'", find)
         self.assertEqual(patterns, ["app.*.js", "style.*.css", "public_html/site/fonts/*.woff2"])
+        # Module folders: only those under js/, never the one this deploy uses.
+        _, _, names = self.upload()
+        old = next(p for p in steps if "rm -rf {}" in p)
+        self.assertEqual(old, f"find public_html/site/js -mindepth 1 -maxdepth 1 -type d "
+                              f"! -name {names['js'][3:]} -mtime +7 -exec rm -rf {{}} +")
 
     def test_existing_data_folder_is_not_reuploaded(self):
         cmds, version, _ = self.upload(have=True)
@@ -371,6 +400,12 @@ class UploadTest(DeployCase):
         """The version names the folder that rm -rf and mv work on."""
         for bad in ("../..", "20261220T101500; rm -rf ~", "", "2026-12-20", "20261220T101500/..", None):
             self.assert_refused(version=bad)
+
+    def test_modules_folder_is_checked(self):
+        """The folder name goes unquoted into find ... -exec rm -rf on the host."""
+        for bad in ("js/../..", "js/abc", "js/0123456789; rm -rf ~", "0123456789", "js/0123456789/", None):
+            with self.assertRaises(SystemExit):
+                deploy.check_upload_inputs("user@host", deploy.DEFAULT_DIR, "20261220T101500", bad)
 
     def test_ordinary_inputs_pass(self):
         for host in ("user@example.com", "jo.smith@host-1.example.com", "topsoil", "u_1@10.0.0.5"):

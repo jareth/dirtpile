@@ -22,7 +22,7 @@ class TranslatePathTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         self.site, self.data = root / "site", root / "data"
-        for rel in ("site/index.html", "site/app.js", "site/design/marks.html", "data/build/home.json",
+        for rel in ("site/index.html", "site/js/main.js", "site/design/marks.html", "data/build/home.json",
                     "data/build/20261220T101500/core.json", "data/raw/artists/x.json",
                     "data/state/crawl.json", "secret.txt"):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -46,8 +46,8 @@ class TranslatePathTest(unittest.TestCase):
         return local.name == "__missing__" and not local.exists()
 
     def test_layout(self):
-        self.assertEqual(self.path("/app.js"), self.served("site/app.js"))
-        self.assertEqual(self.path("/app.js?v=1#top"), self.served("site/app.js"))
+        self.assertEqual(self.path("/js/main.js"), self.served("site/js/main.js"))
+        self.assertEqual(self.path("/js/main.js?v=1#top"), self.served("site/js/main.js"))
         self.assertEqual(self.path("/data/build/home.json"), self.served("data/build/home.json"))
         self.assertEqual(self.path("/data/build/20261220T101500/core.json"),
                          self.served("data/build/20261220T101500/core.json"))
@@ -69,7 +69,7 @@ class TranslatePathTest(unittest.TestCase):
                     "/data/build/..%5craw%5cartists%5cx.json", "/data/build/..\\raw\\artists\\x.json",
                     "/site/../data/raw/artists/x.json", "/../secret.txt", "/%2e%2e/secret.txt",
                     "/..%2fsecret.txt", "/design/../../secret.txt", "/C:/Windows/win.ini",
-                    "/data/build/C:%5cWindows%5cwin.ini", "/app.js%00.html"):
+                    "/data/build/C:%5cWindows%5cwin.ini", "/js/main.js%00.html"):
             local = self.path(url)
             ok = self.is_missing(url) or local == self.served("site/index.html") \
                 or local.is_relative_to(self.served("data/build")) and local.is_file() \
@@ -150,9 +150,12 @@ class HeadersTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             base = f"http://127.0.0.1:{server.server_address[1]}"
-            for path in ("/", "/explore?style=pop", "/app.js"):
+            for path in ("/", "/explore?style=pop", "/js/main.js"):
                 with urllib.request.urlopen(base + path) as r:
                     self.assertEqual(r.headers["Content-Security-Policy"], serve.host_csp(), path)
+            # Browsers refuse to run a module sent as anything but JavaScript.
+            with urllib.request.urlopen(base + "/js/main.js") as r:
+                self.assertEqual(r.headers.get_content_type(), "text/javascript")
         finally:
             server.shutdown()
             server.server_close()

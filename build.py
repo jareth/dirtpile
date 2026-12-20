@@ -46,7 +46,7 @@ REVIEW_WEIGHT = 4.0  # direct links: one artist reviewed, or named, the other
 GENRE_NAMES = {"r_b": "R&B", "hip_hop": "Hip Hop", "edm": "EDM"}
 
 # Related-artist reasons, stored as [code] or [code, text]; the site words them (see
-# REASONS in site/app.js and reason_text below). "This" is the artist whose list it is.
+# REASONS in site/js/model.js and reason_text below). "This" is the artist whose list it is.
 R_REVIEWED, R_REVIEWED_BY, R_SAYS_LIKE, R_CITED_BY, R_SHARED_REF, R_SHARED_TAG, R_GENRE = range(7)
 SHARDS = 256  # artist detail files; an artist page loads one
 KEEP_VERSIONS = 2  # build folders kept, so a page open during a rebuild still works
@@ -651,7 +651,7 @@ def build(now=None, raw=None):
 
 
 def reason_text(code, arg, this, other):
-    """The sentence the site shows for a related-artist reason (site/app.js REASONS)."""
+    """The sentence the site shows for a related-artist reason (site/js/model.js REASONS)."""
     return {R_REVIEWED: f"{this} reviewed {other}", R_REVIEWED_BY: f"{other} reviewed {this}",
             R_SAYS_LIKE: f"{this} say they sound like {other}", R_CITED_BY: f"{other} say they sound like {this}",
             R_SHARED_REF: f"both sound like {arg}", R_SHARED_TAG: f"both tagged {arg}",
@@ -659,7 +659,7 @@ def reason_text(code, arg, this, other):
 
 
 def shard_of(slug):
-    """Detail file for an artist: FNV-1a hash of the slug (same as shardOf in site/app.js)."""
+    """Detail file for an artist: FNV-1a hash of the slug (same as shardOf in site/js/data.js)."""
     h = 0x811C9DC5
     for b in slug.encode("utf-8"):
         h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
@@ -671,7 +671,7 @@ def compact(obj):
 
 
 def freshness(d, now):
-    """How fresh an artist is, about 0 to 4: as freshness() in site/app.js, which sorts
+    """How fresh an artist is, about 0 to 4: as freshness() in site/js/model.js, which sorts
     the explore list with it. Keep the two the same, so the home page's fresh list is
     the top of the unfiltered explore list."""
     def days_ago(date):

@@ -5,7 +5,7 @@
 
   /data/build/...  files in the project's data/build/ (home.json and so on); anything
                    else under /data/ is a 404, so the raw crawl is never served
-  /<file>          site/<file> (index.html, app.js, style.css, design/ mockups)
+  /<file>          site/<file> (index.html, js/, style.css, design/ mockups)
   anything else    site/index.html, so clean URLs (/explore?place=Brisbane, /artist/nuera)
                    work as they do on the host (.htaccess there). Folders are never listed.
 
@@ -47,6 +47,9 @@ def inside(folder, parts):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     csp = host_csp()
+    # Browsers run module scripts only when sent as JavaScript, and Python's guess can
+    # come from the Windows registry (text/plain on some machines).
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
 
     def translate_path(self, path):
         """Map a URL path to a file, without the parent class (it decodes %-escapes a
