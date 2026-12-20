@@ -298,7 +298,8 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
   `reviewsShowcase`, the latest 75 reviews (about 6 days). `due` plans recrawls and
   lists them (offline). `artists --recrawl first|none|only` picks whether recrawls run.
 - `history.py`: the per-artist fetch history (see "Recrawls and history").
-- `report.py`: summarises the sample into `data/report.md`.
+- `report.py`: summarises the raw files into `data/report.md` (reviews by their shape
+  only: keys and reviewer types, never text, names or IDs).
 - `page_data.py`: pulls the embedded JSON out of a page in either Next.js format
   (`find_props(html, key)`), plus artist/episode extraction and `artist_slugs()` for
   finding linked artists.

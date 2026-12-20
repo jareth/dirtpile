@@ -35,11 +35,11 @@ def top(counter, n=25):
     return ", ".join(f"{k} ({v})" for k, v in counter.most_common(n)) or "(none)"
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", default="data/raw")
     ap.add_argument("--out", default="data/report.md")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     files = sorted((Path(args.raw) / "artists").glob("*.json"))
     if not files:
@@ -53,7 +53,7 @@ def main():
     artist_genres, track_genres, played_on = Counter(), Counter(), Counter()
     track_counts, unearthed_high, spam = Counter(), Counter(), Counter()
     reviews_on, reviews_by = [], []
-    review_keys, review_samples = Counter(), []
+    review_keys, reviewer_keys, reviewer_types = Counter(), Counter(), Counter()
     tag_examples, fav_examples, loving_examples = [], [], []
     social = Counter()
 
@@ -99,10 +99,13 @@ def main():
         rb = pp.get("reviewsByUser") or {}
         reviews_on.append((ro.get("pagination") or {}).get("total") or 0)
         reviews_by.append((rb.get("pagination") or {}).get("total") or 0)
-        for r in (ro.get("reviews") or [])[:3]:
+        # The shape of reviews only: no text, names or IDs, since reviewers are mostly
+        # members of the public (CLAUDE.md, Data handling).
+        for r in ro.get("reviews") or []:
             review_keys.update(r.keys())
-            if len(review_samples) < 3:
-                review_samples.append(json.dumps(r, ensure_ascii=False)[:800])
+            rv = r.get("reviewer") if isinstance(r.get("reviewer"), dict) else {}
+            reviewer_keys.update(rv.keys())
+            reviewer_types[str(rv.get("userType"))] += 1
 
     L = []
     L.append(f"# Unearthed sample report\n\nArtists: **{n}**\n")
@@ -142,8 +145,8 @@ def main():
     L.append(f"- Max reviews on one artist: {max(reviews_on)}; artists over 20 (need paging): {over20}")
     L.append(f"- Artists who have written reviews: {sum(1 for x in reviews_by if x)} / {n}")
     L.append(f"- Review object keys: {top(review_keys)}")
-    L.append("- Sample reviews:")
-    L += [f"  - `{s}`" for s in review_samples]
+    L.append(f"- Reviewer object keys: {top(reviewer_keys)}")
+    L.append(f"- Reviewer types: {top(reviewer_types)}")
 
     L.append("\n## Other\n")
     L.append(f"- External links present: {top(social)}")
