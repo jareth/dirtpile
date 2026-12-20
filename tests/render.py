@@ -6,6 +6,8 @@ light and dark mode, screenshotted and compared with approved baselines.
     py tests/render.py --only artist   only screens whose name contains "artist"
     py tests/render.py --real          the real build (data/build) instead: checks only, no
                                        baselines (the data changes with every crawl)
+    py tests/render.py --coverage      also record which parts of site/app.js ran, in
+                                       tests/render/output/app-js-coverage.html
 
 Each screen is also checked, whatever the baseline says:
   - no JavaScript errors, failed requests or console errors
@@ -96,6 +98,85 @@ addEventListener('DOMContentLoaded', () => {
 
 PIXEL_TOLERANCE = 40      # per colour channel, for anti-aliasing differences
 MAX_CHANGED = 0.001       # share of pixels that may differ before a screenshot fails
+
+
+# ---------------------------------------------------------------- app.js coverage
+
+class JsCoverage:
+    """Which parts of site/app.js the run executed: V8's block coverage over DevTools,
+    collected before every page load (a load starts a fresh script) and combined."""
+
+    def __init__(self, dt):
+        with open(os.path.join(ROOT, "site", "app.js"), encoding="utf-8", newline="") as f:
+            self.src = f.read()
+        # V8 offsets count UTF-16 units; they match str indexes while app.js has no
+        # characters outside the BMP.
+        assert all(ord(c) <= 0xFFFF for c in self.src), "app.js has characters outside the BMP"
+        self.ran = 0  # bit i set: character i ran at least once
+        self.loads = 0
+        self.dt = dt
+        self.call = dt.call
+        self.call("Profiler.enable")
+        self.call("Profiler.startPreciseCoverage", callCount=True, detailed=True)
+        dt.call = self._call
+
+    def _call(self, method, **params):
+        if method == "Page.navigate":
+            self.take()
+        return self.call(method, **params)
+
+    def take(self):
+        n = len(self.src)
+        for script in self.call("Profiler.takePreciseCoverage")["result"]:
+            if urllib.parse.urlsplit(script["url"]).path != "/app.js":
+                continue
+            self.loads += 1
+            # The innermost range covering a character gives its count: paint the
+            # ranges largest first, so the smaller ones inside them win.
+            ranges = sorted((r for fn in script["functions"] for r in fn["ranges"]),
+                            key=lambda r: r["startOffset"] - r["endOffset"])
+            arr = bytearray(n)
+            for r in ranges:
+                a, b = r["startOffset"], min(r["endOffset"], n)
+                arr[a:b] = (b"\x01" if r["count"] else b"\x00") * (b - a)
+            self.ran |= int.from_bytes(arr, "little")
+
+    def report(self):
+        """Lines of code (not blank, not comments) that ran in full, the lines that
+        didn't, and an HTML copy of app.js with what never ran marked."""
+        self.take()
+        ran = self.ran.to_bytes(len(self.src), "little") if self.src else b""
+        lines, missed, pos = 0, [], 0
+        for no, line in enumerate(self.src.split("\n"), 1):
+            code = line.strip()
+            if code and not code.startswith("//"):
+                lines += 1
+                if any(not ran[pos + i] for i, c in enumerate(line) if not c.isspace()):
+                    missed.append(no)
+            pos += len(line) + 1
+        parts, i = [], 0
+        while i < len(self.src):
+            j = i
+            while j < len(self.src) and ran[j] == ran[i]:
+                j += 1
+            text = html.escape(self.src[i:j])
+            parts.append(text if ran[i] else f"<mark>{text}</mark>")
+            i = j
+        spans, start = [], None
+        for a, b in zip(missed, missed[1:] + [None]):
+            start = start or a
+            if b != a + 1:
+                spans.append(f"{start}" if start == a else f"{start}-{a}")
+                start = None
+        path = os.path.join(OUTPUT, "app-js-coverage.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("<!doctype html><meta charset=utf-8><title>app.js coverage</title><style>"
+                    "body{font:13px/1.45 Consolas,monospace;margin:1em}pre{counter-reset:l}"
+                    "mark{background:#fbb}</style>"
+                    f"<p>{lines - len(missed)} of {lines} lines of code ran in full, over {self.loads} page "
+                    f"loads. Code that never ran is marked. Lines not run in full: {', '.join(spans)}</p>"
+                    f"<pre>{''.join(parts)}</pre>")
+        return lines, missed, path
 
 
 # ---------------------------------------------------------------- WebSocket + DevTools
@@ -575,6 +656,7 @@ def main():
     ap.add_argument("--update", action="store_true", help="save this run's screenshots as the baselines")
     ap.add_argument("--only", help="only screens whose name contains this")
     ap.add_argument("--real", action="store_true", help="use the real build in data/build (checks only)")
+    ap.add_argument("--coverage", action="store_true", help="record which parts of site/app.js ran")
     args = ap.parse_args()
     if args.real and args.update:
         sys.exit("--update applies to the fixture data only")
@@ -601,6 +683,7 @@ def main():
         dt.call("Network.setCacheDisabled", cacheDisabled=True)
         dt.call("Emulation.setFocusEmulationEnabled", enabled=True)  # focus works in a headless page
         dt.call("Page.addScriptToEvaluateOnNewDocument", source=PAGE_SETUP)
+        coverage = JsCoverage(dt) if args.coverage else None
 
         jobs = [(f"{s}-{v}-{c}", s, v, c) for s in screens for v in VIEWPORTS for c in SCHEMES
                 if not args.only or args.only in s]
@@ -682,6 +765,11 @@ def main():
         if not args.real:
             print(f"{'ok  ' if logic_ok else 'FAIL'} explore lists the right artists in the right order"
                   + "".join(f"\n       {e}" for e in logic))
+
+        if coverage:
+            lines, missed, cov_path = coverage.report()
+            print(f"app.js coverage: {lines - len(missed)} of {lines} lines of code ran in full "
+                  f"({(lines - len(missed)) / lines:.0%}). See {os.path.relpath(cov_path, ROOT)}")
 
         if not args.real:
             dt.call("Page.navigate", url="about:blank")

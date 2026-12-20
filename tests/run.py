@@ -29,9 +29,10 @@ STAMP = os.path.join(ROOT, "tests", ".last-pass.json")
 UNIT = ["fetch.py", "page_data.py", "history.py", "crawl.py", "build.py", "deploy.py", "serve.py",
         "report.py", "scrape_sample.py", "hosting", "site/index.html", "site/app.js", "site/style.css",
         "tests"]
-RENDER = ["build.py", "serve.py", "history.py", "site/index.html", "site/app.js", "site/style.css",
-          "tests/render.py", "tests/fixtures.py", "tests/render/baseline"]
-SKIP_DIRS = {"__pycache__", "output"}
+RENDER = ["build.py", "serve.py", "history.py", "fetch.py", "page_data.py", "site/index.html",
+          "site/app.js", "site/style.css", "tests/render.py", "tests/fixtures.py", "tests/site_logic.py",
+          "tests/render/baseline"]
+SKIP_DIRS = {"__pycache__", "output", "coverage"}
 
 
 def files_under(full):

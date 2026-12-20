@@ -390,6 +390,17 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   reviewers) in the raw file shapes, built at a fixed time so screenshots stay stable.
   It covers review links both ways, Sounds Like naming a saved artist, a page that has
   gone, history, homepage snapshots, a duplicate episode and a linked-only artist.
+- **Coverage (added 20 Dec):** `py tests/cover.py` runs the unit tests under coverage.py
+  (lines and branches), prints the missed lines per file and writes
+  `tests/coverage/index.html`; `--render` adds the render tests and, through the
+  browser's own coverage, `tests/render/output/app-js-coverage.html` (also
+  `py tests/render.py --coverage`). coverage.py is the project's only dependency, dev
+  only (`py -m pip install -r requirements-dev.txt`); nothing else needs it, and it's not
+  part of `tests/run.py`. First run: Python 92%, app.js 82% of lines. Gaps it showed:
+  `scrape_sample.py` (untested), homepage reviews by artists making review links, a
+  failed episode fetch, `--max-hours`, and in app.js the on-page controls (filter menus,
+  state buttons, style suggestions, the start box's keys, related filters, the trail)
+  and the load-error paths.
 - **Run after every change (decided 20 Dec):** `py tests/run.py` runs whichever suites
   the changes since the last passing run affect (render tests only when the site,
   build.py, serve.py or their inputs changed), and returns at once if nothing did;
@@ -530,7 +541,8 @@ The full crawl (7,767 artists) made a single `explore.js` of 28.5 MB (4.6 MB gzi
   would need to track which lists it holds. Worth revisiting only if the core grows past
   about 1 to 2 MB gzipped; region lists alone would be the cheap first step.
 
-All use only the Python standard library.
+All use only the Python standard library (coverage.py, for `tests/cover.py`, is the one
+dev-only exception).
 
 ```
 py scrape_sample.py --contact you@example.com

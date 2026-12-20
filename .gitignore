@@ -16,5 +16,8 @@ tests/render/output/
 # Test runner state (tests/run.py)
 tests/.last-pass.json
 
+# Coverage report (tests/cover.py)
+tests/coverage/
+
 # Visual Studio
 .vs/

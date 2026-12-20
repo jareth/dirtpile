@@ -38,7 +38,8 @@ live.
   (`py tests/render.py`; `--update` accepts new baselines after checking
   `tests/render/output/report.html`), on the invented dataset in `tests/fixtures.py`.
   Run `py tests/run.py` after every change (it picks the suites the change affects); it
-  also runs as a Stop hook and git pre-commit hook (readme, Tests).
+  also runs as a Stop hook and git pre-commit hook (readme, Tests). `py tests/cover.py`
+  measures coverage (coverage.py, dev only: `requirements-dev.txt`).
 - `data/raw/artists/<slug>.json`: one raw artist record per file (source of truth).
 - `data/raw/homepage/<timestamp>.json`: homepage snapshots (track lists, latest reviews).
 - `data/raw/history/<slug>.json`: fetch history per artist; raw (not rebuildable).
