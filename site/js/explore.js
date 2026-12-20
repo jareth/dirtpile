@@ -8,6 +8,7 @@ import { announce, go, saveState, setTitle, view } from "./router.js";
 
 const PAGE_SIZE = 50;  // artists shown at first, and added by each "Show more"
 let moreOpen = false;  // "More filters" stays open while filters change
+let sortInfoOpen = false;  // so does the explanation of the sorts
 
 const sorters = {
   fresh: (x, y) => (y.match * 2 + y.fresh) - (x.match * 2 + x.fresh),
@@ -84,7 +85,19 @@ export function renderExplore(q, saved = {}) {
   setHTML(view, html`
     <div class="head${headState ? " st-" + headState : ""}"><h1>${title}</h1>
       <p>${rows.length.toLocaleString()} artist${rows.length === 1 ? "" : "s"},
-        <select id="f-sort" aria-label="Sort">${sorts.map(([v, l]) => option(v, l, v === sort))}</select></p></div>
+        <select id="f-sort" aria-label="Sort">${sorts.map(([v, l]) => option(v, l, v === sort))}</select>
+        <button type="button" class="info" aria-expanded="${sortInfoOpen}" aria-controls="sort-info" aria-label="How the artists are ordered">i</button></p></div>
+    <div id="sort-info" class="info-panel sort-info" ${sortInfoOpen ? "" : "hidden"}>
+      <p><b>Freshest first</b> puts artists with recent activity at the top. A new upload counts most and
+        fades over about two months. A run of recent reviews counts almost as much and fades over about three
+        weeks, so an artist can be fresh without a new track. Recent radio play only breaks ties, because
+        stations keep playing older favourites. Lifetime plays and review totals don't count.</p>
+      <p>With styles chosen, how well an artist matches them counts double. An artist's own genres and tags
+        match fully; styles suggested by the artists they say they sound like count for less.</p>
+      <p>The <span class="fresh">fresh</span> label means an upload in the last 45 days or several reviews in
+        the last few weeks. The other sorts each order by one thing: latest upload, last radio play, total
+        plays or total reviews. Activity is counted up to the last update, ${home.builtAt.slice(0, 10)}.</p>
+    </div>
     <div class="filters">
       <div class="bar">
         <label class="place">Place<select id="f-place"><option value="">Anywhere</option>${placeOptions}</select></label>
@@ -113,6 +126,12 @@ export function renderExplore(q, saved = {}) {
   view.querySelector("#f-inferred").onchange = e => set("inferred", e.target.checked ? "" : "0");
   view.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => set("style", terms.filter(t => t !== b.dataset.rm).join(",")));
   view.querySelectorAll("[data-clear]").forEach(b => b.onclick = () => set(b.dataset.clear, ""));
+  const info = view.querySelector(".head .info"), sortInfo = view.querySelector("#sort-info");
+  info.onclick = () => {
+    sortInfoOpen = !sortInfoOpen;
+    info.setAttribute("aria-expanded", sortInfoOpen);
+    sortInfo.hidden = !sortInfoOpen;
+  };
   const toggle = view.querySelector(".more-toggle"), more = view.querySelector("#more");
   toggle.onclick = () => {
     moreOpen = !moreOpen;

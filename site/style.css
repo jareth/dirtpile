@@ -168,6 +168,13 @@ a.chip:hover { border-color: var(--ink2); color: var(--ink); }
 .head select { font: inherit; color: inherit; background: transparent; border: 0; padding: 0 .1rem;
                border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); cursor: pointer; }
 .head select option { color: var(--ink); background: var(--tile); }
+/* The sort's "i" button takes the heading's ink; its panel sits under the heading. */
+.head .info { width: 19px; height: 19px; margin: 0 0 0 .35rem; vertical-align: 1px; font-size: .7rem;
+              border-color: currentColor; color: inherit; }
+.head .info:hover, .head .info[aria-expanded=true] { background: var(--sc-ink, var(--head-ink));
+              border-color: var(--sc-ink, var(--head-ink)); color: var(--sc, var(--lemon)); }
+.sort-info { margin: -.6rem 0 1.1rem; }
+.sort-info .fresh { margin: 0; vertical-align: 1px; }
 .more-results { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .7rem;
                 font-size: .85rem; color: var(--ink3); }
 .more-results .button { margin: 0; }
@@ -283,3 +290,16 @@ a.chip:hover { border-color: var(--ink2); color: var(--ink); }
 .home-grid .st, .home-grid .n { color: var(--ink3); font-size: .85em; }
 
 .empty { padding: 2rem; text-align: center; color: var(--ink3); }
+
+/* ---------------------------------------------------------------- loading
+   Shown until home.json loads (index.html) and while core.json loads (main.js): the
+   heading block and a few empty tiles, so a slow connection doesn't look like a blank page. */
+.loading .title { font: 400 2.3rem/1.02 var(--display); letter-spacing: -.03em; margin: 0 0 .3rem; color: inherit; }
+@media (max-width: 600px) { .loading .title { font-size: 1.8rem; } }
+.ghosts i { display: block; height: 66px; margin-bottom: 5px; background: var(--tile);
+            clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+            animation: ghost 1.6s ease-in-out infinite alternate; }
+.ghosts i:nth-child(2) { animation-delay: .2s; } .ghosts i:nth-child(3) { animation-delay: .4s; }
+.ghosts i:nth-child(4) { animation-delay: .6s; } .ghosts i:nth-child(5) { animation-delay: .8s; }
+@keyframes ghost { from { opacity: 1; } to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .ghosts i { animation: none; } }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Topsoil: new local music from triple j Unearthed</title>
-<meta name="description" content="Explore new Australian artists by region and style, and follow related artists. Built from public triple j Unearthed data.">
+<meta name="description" content="Explore new Australian artists by region and style, and explore artists like the ones you find. Built from public triple j Unearthed data.">
 <meta name="theme-color" content="#f3f3f0" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121117" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 0h16v6.4L6.4 16H0z' fill='%23ff6a4d'/%3E%3C/svg%3E">
@@ -35,7 +35,14 @@
     <ul id="suggest" role="listbox" aria-label="Suggestions" hidden></ul>
   </div>
 </header>
-<main id="view"></main>
+<main id="view">
+  <!-- Shown until home.json loads; main.js shows the same block while core.json loads. -->
+  <div class="loading" role="status">
+    <div class="head"><p class="title">Digging up artists…</p>
+      <p>Loading data from public triple j Unearthed pages. On a slow connection this can take a moment.</p></div>
+    <div class="ghosts" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  </div>
+</main>
 <footer id="foot"></footer>
 <div id="announce" class="visually-hidden" role="status" aria-live="polite"></div>
 <script type="module" src="/js/main.js"></script>  <!-- loads the data: /data/build/home.json first -->

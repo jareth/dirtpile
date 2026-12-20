@@ -12,7 +12,11 @@ import { startSearch } from "./search.js";
 async function showPage({ parts, q, saved, current }) {
   const artist = parts[0] === "artist" && parts[1];
   if ((artist || parts[0] === "explore") && !site.bySlug) {
-    setHTML(view, html`<div class="empty">Loading artists…</div>`);
+    // As index.html's placeholder: no h1 (it would take focus as a new page's heading).
+    setHTML(view, html`<div class="loading" role="status">
+      <div class="head"><p class="title">Loading ${site.home.counts.artists.toLocaleString()} artists…</p>
+        <p>The full artist list is the site's biggest download. On a slow connection this can take a moment.</p></div>
+      <div class="ghosts" aria-hidden="true">${[1, 2, 3, 4, 5].map(() => html`<i></i>`)}</div></div>`);
     try { await loadCore(); } catch (e) { showError(e); return false; }
     if (!current()) return false;
   }

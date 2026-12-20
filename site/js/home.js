@@ -18,7 +18,7 @@ export function renderHome() {
   setHTML(view, html`
     <div class="head"><h1>Find new <span class="soft">local</span> music</h1>
       <p>${total} artists from triple j Unearthed, by region and style</p></div>
-    <p class="intro">Start from somewhere near you or a style you like, then follow related artists.
+    <p class="intro">Start from somewhere near you or a style you like, then explore artists like them.
       Or search above for an artist you already know.</p>
     <h2>Fresh right now</h2>
     <div class="results fresh-list">${fresh.map(a => card(a))}</div>

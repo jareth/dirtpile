@@ -506,6 +506,9 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
     there behind the toggle; any that is set also shows as a removable chip under the
     bar, with "Clear all".
   - Sort: in the heading's count line, since it orders the list rather than filtering it.
+    An "i" button beside it (21 Dec) opens a panel under the heading explaining
+    freshest first, the double weight of style match, the fresh label and the other
+    sorts, after testers asked how the list was ordered. It stays open while filters change.
   - 50 artists at a time (`PAGE_SIZE` in site/js/explore.js), with "Show 50 more" rather than
     loading on scroll, so the footer stays reachable. Back returns to the same spot,
     with the same number shown (scroll position and count kept in history.state).
@@ -544,6 +547,12 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
   - Tab titles per page ("hyperpop in Brisbane · Topsoil", "Moss Arcade · Topsoil").
   - Data requests give up after 10 seconds a try (30 for core.json) and try again, so
     a stalled request doesn't hang the page.
+- **Loading (21 Dec):** on a slow connection the page showed only a small "Loading
+  artists…" line (or nothing, before home.json). Now the heading block with a loading
+  message and five empty pulsing tiles shows until home.json loads (static, in
+  index.html) and while core.json loads (main.js). No h1, so it never takes focus.
+- **Home intro wording (21 Dec):** "then explore artists like them", not "follow related
+  artists", which read like a follow feature.
 - Still to decide: hosting.
 
 ### Site data files (decided 20 Dec)
