@@ -80,8 +80,9 @@ SCREENS = {
 
 # Applied before each page loads: no transitions or caret blink, and no trail carried over
 # from the screen before (the artist page shows the artists visited this session).
+# A URL ending in #keep-storage keeps it, for the stored-trail check.
 PAGE_SETUP = """
-sessionStorage.clear();
+if (location.hash !== '#keep-storage') sessionStorage.clear();
 addEventListener('DOMContentLoaded', () => {
   // A constructed sheet, not a <style> element: the site's CSP (hosting/.htaccess, sent by
   // serve.py) blocks inline <style>, and the tests run under that policy.
@@ -535,6 +536,31 @@ def main():
         print(f"{'ok  ' if escape_ok else 'FAIL'} values from the URL are escaped"
               + "".join(f"\n       {e}" for e in escapes))
 
+        # Review C9: odd URLs and stored values give a page, never a stuck or broken one.
+        rendered = ("document.querySelector('#view h1') || [...document.querySelectorAll('#view .empty')]"
+                    ".some(e => !e.textContent.startsWith('Loading'))")
+        odd = []
+        for path in ("/artist/%E0", "/artist/%", "/artist/constructor", "/artist/__proto__",
+                     "/artist/toString", "/artist/hasOwnProperty"):
+            dt.call("Page.navigate", url=base + path)
+            if not wait_for(dt, rendered):
+                odd.append(f"{path}: page stuck on loading")
+            elif (text := dt.js("document.querySelector('#view').textContent.trim()")) != "Unknown artist.":
+                odd.append(f"{path}: shows {text[:60]!r}")
+        dt.call("Page.navigate", url=base + "/")
+        wait_for(dt, "!!document.querySelector('#view a[href^=\"/artist/\"]')")
+        artist_path = dt.js("document.querySelector('#view a[href^=\"/artist/\"]').getAttribute('href')")
+        for stored in ("{not json", "null", "{}", '"moss-arcade"', "[1, null, {}]", "42"):
+            dt.call("Page.navigate", url=base + "/")
+            wait_for(dt, rendered)
+            dt.js(f"sessionStorage.setItem('trail', {json.dumps(stored)})")
+            dt.call("Page.navigate", url=base + artist_path + "#keep-storage")
+            if not wait_for(dt, "!!document.querySelector('#view h1')"):
+                odd.append(f"stored trail {stored}: artist page didn't render")
+        odd_ok = not odd
+        print(f"{'ok  ' if odd_ok else 'FAIL'} odd URLs and stored values still give a page"
+              + "".join(f"\n       {e}" for e in odd))
+
         if not args.real:
             dt.call("Page.navigate", url="about:blank")
             dt.pump(0.3)
@@ -567,7 +593,7 @@ def main():
     print(f"\n{len(results) - len(failed)} of {len(results)} screenshots passed"
           + (f"; baselines updated in {os.path.relpath(BASELINE, ROOT)}" if args.update else "")
           + f". Report: {os.path.relpath(os.path.join(OUTPUT, 'report.html'), ROOT)}")
-    if failed or not shard_ok or not escape_ok:
+    if failed or not shard_ok or not escape_ok or not odd_ok:
         sys.exit(1)
 
 

@@ -358,7 +358,9 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   (390px) sizes, light and dark: 32 screenshots compared with approved baselines in
   `tests/render/baseline/`. Each screen is also checked for JS and console errors,
   failed requests, sideways scrolling and the right background for the mode, and
-  `shardOf` in app.js is checked against `shard_of` in build.py. Uses Edge (part of
+  `shardOf` in app.js is checked against `shard_of` in build.py. Hostile URLs check
+  that values from the URL are escaped (review S1), and odd ones (`/artist/%E0`,
+  `/artist/constructor`) and a corrupt stored trail must still give a page (C9). Uses Edge (part of
   Windows) or Chrome headless over the DevTools protocol (`TOPSOIL_BROWSER` for another).
   After an intended change to the look, check `tests/render/output/report.html` (baseline,
   this run and changed pixels side by side), then `py tests/render.py --update`.

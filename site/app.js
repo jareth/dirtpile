@@ -176,7 +176,7 @@ async function render() {
     try { await loadCore(); } catch (e) { return showError(e); }
     if (seq !== renderSeq) return;
   }
-  if (artist) await renderArtist(decodeURIComponent(parts[1]), seq);
+  if (artist) await renderArtist(decodeSlug(parts[1]), seq);
   else if (parts[0] === "explore") renderExplore(q, saved);
   else renderHome();
   if (seq !== renderSeq) return;
@@ -247,8 +247,26 @@ function genreMark(a, size = 52) {
   return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><rect class="bg" width="100" height="100"/>${parts}</svg>`;
 }
 
+// A path segment as text, or "" if its %-escapes aren't valid UTF-8 (/artist/%E0 once
+// threw here and left the page on "Loading artists…").
+function decodeSlug(part) {
+  try { return decodeURIComponent(part); } catch (e) { return ""; }
+}
+
+// A linked-only artist's name, or undefined. stubs is a plain object, so only its own
+// keys count: X.stubs["constructor"] is Object's constructor function.
+function stubName(slug) {
+  return Object.hasOwn(X.stubs, slug) ? X.stubs[slug] : undefined;
+}
+
 // ---------------------------------------------------------------- trail
-const trail = JSON.parse(sessionStorage.getItem("trail") || "[]");
+// Whatever is stored, the trail is a list of strings: a bad value once stopped the app.
+const trail = (() => {
+  try {
+    const t = JSON.parse(sessionStorage.getItem("trail") || "[]");
+    return Array.isArray(t) ? t.filter(s => typeof s === "string").slice(-8) : [];
+  } catch (e) { return []; }
+})();
 function pushTrail(slug) {
   const i = trail.indexOf(slug);
   if (i >= 0) trail.splice(i, 1);
@@ -505,7 +523,7 @@ function card(a, why) {
 async function renderArtist(slug, seq) {
   const a = A.get(slug);
   if (!a) {
-    const s = X.stubs[slug];
+    const s = stubName(slug);
     setTitle(s || "Unknown artist");
     view.innerHTML = `<div class="empty">${s ? `${esc(s)} hasn't been crawled yet. <a href="${esc(UNEARTHED + slug)}" target="_blank" rel="noopener">Open on Unearthed</a>` : "Unknown artist."}</div>`;
     return;
@@ -582,7 +600,7 @@ const CONNECTED = new Set([R_REVIEWED, R_REVIEWED_BY, R_SAYS_LIKE, R_CITED_BY]);
 function relatedCard(r, me) {
   const [target, , ...reasons] = r;
   const other = typeof target === "number" ? ARTISTS[target] : null;
-  const name = other ? other.name : X.stubs[target] || target;
+  const name = other ? other.name : stubName(target) || target;
   const why = reasons.map(([code, t]) => esc(REASONS[code](t, me.name, name))).join(" · ");
   const groups = [reasons.some(([code]) => CONNECTED.has(code)) && "connected",
     other && me.region && other.region === me.region && "local"].filter(Boolean);
