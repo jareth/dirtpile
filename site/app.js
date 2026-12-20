@@ -318,7 +318,6 @@ function renderExplore(q, saved = {}) {
   const terms = (q.get("style") || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
   const mode = q.get("mode") || "all";
   const useInferred = q.get("inferred") !== "0";
-  const sort = q.get("sort") || "fresh";
   const recent = q.get("recent") || "";
 
   const set = (k, v) => {
@@ -348,7 +347,9 @@ function renderExplore(q, saved = {}) {
     plays: (x, y) => y.a.plays - x.a.plays,
     reviews: (x, y) => y.a.reviews - x.a.reviews,
   };
-  rows.sort(sorters[sort] || sorters.fresh);
+  // Only known sort names: the value from the URL ends up in a link below.
+  const sort = Object.hasOwn(sorters, q.get("sort")) ? q.get("sort") : "fresh";
+  rows.sort(sorters[sort]);
 
   // A list filtered to a state or region takes the state's colour (style.css, State colours).
   // Some regions sit in two states (Canberra: ACT and NSW); the first listed wins.
@@ -398,7 +399,7 @@ function renderExplore(q, saved = {}) {
       </div>
       ${extras.length || place || terms.length ? `<div class="set">${extras.map(([k, l]) =>
         `<span class="chip">${esc(l)}<button data-clear="${k}" aria-label="Remove: ${esc(l)}">×</button></span>`).join("")}
-        <a class="clear" href="/explore${sort !== "fresh" ? "?sort=" + sort : ""}">Clear all</a></div>` : ""}
+        <a class="clear" href="${esc("/explore" + (sort !== "fresh" ? "?" + new URLSearchParams({ sort }) : ""))}">Clear all</a></div>` : ""}
     </div>
     <div class="results">${rows.slice(0, shown).map(r => card(r.a, whyStyles(r.hits))).join("") || `<div class="empty">No artists match. Try "any style" (More filters), fewer styles, or a wider area.</div>`}</div>
     ${rows.length > shown ? `<div class="more-results"><span id="shown"></span><button type="button" class="button ghost" id="show-more"></button></div>` : ""}`;

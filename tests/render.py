@@ -12,7 +12,8 @@ Each screen is also checked, whatever the baseline says:
   - nothing wider than the viewport (no sideways scrolling)
   - the page background is the right colour for light or dark mode
   - the screen's own content is there (a heading, results, the suggestion list...)
-and once per run, site/app.js shardOf agrees with build.py shard_of.
+and once per run, site/app.js shardOf agrees with build.py shard_of, and values from the
+URL (query and artist path) are shown as text, never injected as markup.
 
 The pages are the real site/ files served by serve.py's handler, with data built from the
 invented dataset in tests/fixtures.py at a fixed time, so screenshots only change when
@@ -42,6 +43,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -425,6 +427,20 @@ def write_report(results, real):
 
 # ---------------------------------------------------------------- main
 
+XSS_ID = "xss-probe"
+# Closes an attribute or a tag, then adds an element that flags itself when it runs.
+XSS = f'"\'><img id="{XSS_ID}" src="x" onerror="window.__xss=1">'
+
+
+def hostile_urls():
+    """Explore and artist URLs with the injection string in every value the page reads.
+    Each explore URL also sets a style, so the filter chips and Clear all link show."""
+    q = urllib.parse.quote(XSS, safe="")
+    urls = [f"/explore?style=pop&{k}={q}" for k in ("sort", "place", "mode", "recent", "inferred")]
+    urls += [f"/explore?style={q}", f"/explore?style=pop,{q}&mode=any", f"/artist/{q}"]
+    return urls
+
+
 def real_screens():
     """The real build's screens: the fixture's artist pages become real artists."""
     with open(os.path.join(ROOT, "data", "build", "home.json"), encoding="utf-8") as f:
@@ -501,6 +517,22 @@ def main():
         print(f"{'ok  ' if shard_ok else 'FAIL'} shardOf (app.js) matches shard_of (build.py)"
               + ("" if shard_ok else f": {js} vs {py}"))
 
+        # Values from the URL must show as text, never become markup (review S1: sort= once
+        # went into the Clear all link unescaped).
+        escapes = []
+        for path in hostile_urls():
+            dt.call("Page.navigate", url=base + path)
+            if not wait_for(dt, "document.querySelector('#view h1') || [...document.querySelectorAll('#view .empty')]"
+                                ".some(e => !e.textContent.startsWith('Loading'))"):
+                escapes.append(f"{path}: page didn't render")
+                continue
+            dt.pump(0.5)  # let an injected onerror handler run, if there is one
+            if dt.js(f"!!(window.__xss || document.getElementById({json.dumps(XSS_ID)}))"):
+                escapes.append(f"{path}: markup from the URL was injected")
+        escape_ok = not escapes
+        print(f"{'ok  ' if escape_ok else 'FAIL'} values from the URL are escaped"
+              + "".join(f"\n       {e}" for e in escapes))
+
         if not args.real:
             dt.call("Page.navigate", url="about:blank")
             dt.pump(0.3)
@@ -533,7 +565,7 @@ def main():
     print(f"\n{len(results) - len(failed)} of {len(results)} screenshots passed"
           + (f"; baselines updated in {os.path.relpath(BASELINE, ROOT)}" if args.update else "")
           + f". Report: {os.path.relpath(os.path.join(OUTPUT, 'report.html'), ROOT)}")
-    if failed or not shard_ok:
+    if failed or not shard_ok or not escape_ok:
         sys.exit(1)
 
 
