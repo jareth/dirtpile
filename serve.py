@@ -12,6 +12,7 @@
 Nothing is cached, so edits show on reload. Pages get the same Content-Security-Policy
 as the host (read from hosting/.htaccess). Listens on 127.0.0.1 only.
 """
+import functools
 import http.server
 import os
 import re
@@ -91,8 +92,7 @@ def main():
         if not SITE.is_dir():
             sys.exit("dist/ is missing: run py deploy.py")
     port = int(args[0]) if args else 8765
-    handler = lambda *a, **k: Handler(*a, directory=SITE, **k)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=SITE))
     print(f"Topsoil on http://127.0.0.1:{port}/ (Ctrl+C to stop)")
     try:
         server.serve_forever()

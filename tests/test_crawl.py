@@ -117,8 +117,10 @@ class BatchTest(unittest.TestCase):
     def test_limit(self):
         b = crawl.Batch(2, None)
         with quiet():
-            b.ok(); self.assertTrue(b.more())
-            b.ok(); self.assertFalse(b.more())
+            b.ok()
+            self.assertTrue(b.more())
+            b.ok()
+            self.assertFalse(b.more())
 
     def test_stops_after_consecutive_failures(self):
         b = crawl.Batch(None, None)
@@ -144,7 +146,8 @@ class SitemapTest(unittest.TestCase):
 
     def test_parse(self):
         episodes, other = crawl.parse_sitemap(self.XML)
-        self.assertEqual([(e["program"], e["id"]) for e in episodes], [("tops", "101"), ("drift", "202"), ("news", "303")])
+        self.assertEqual([(e["program"], e["id"]) for e in episodes],
+                         [("tops", "101"), ("drift", "202"), ("news", "303")])
         self.assertEqual(len(other), 1)
         self.assertEqual([crawl.show_key(e) for e in episodes], ["tops/tops", "drift/drift", "news/-"])
 
@@ -324,7 +327,7 @@ class ArtistsTest(CrawlCase):
         self.state.queue = {"a": {}, "b": {}}
         with mock.patch.object(crawl.history, "record_fetch", side_effect=KeyError("fetches")):
             with self.assertRaises(KeyError):
-                f = self.run_artists({"a": self.page("a"), "b": self.page("b")})
+                self.run_artists({"a": self.page("a"), "b": self.page("b")})
         self.assertEqual(self.state.failed, {})
 
     def test_malformed_page_is_a_site_failure(self):
@@ -337,9 +340,8 @@ class ArtistsTest(CrawlCase):
 
     def test_site_asking_us_to_go_away_stops_the_run(self):
         self.state.queue = {"a": {}, "b": {}}
-        f = None
         with self.assertRaises(FetchError):
-            f = self.run_artists({"a": FetchError("HTTP 429", 429, stop_run=True), "b": self.page("b")})
+            self.run_artists({"a": FetchError("HTTP 429", 429, stop_run=True), "b": self.page("b")})
         self.assertFalse((self.raw / "artists" / "b.json").exists())
         self.assertEqual(self.state.failed, {})
 
@@ -435,7 +437,8 @@ class CorruptStateTest(CrawlCase):
     def test_main_turns_it_into_a_message(self):
         self.state_path.write_text("{not json", encoding="utf-8")
         for command in ("status", "rebuild"):
-            with mock.patch("sys.argv", ["crawl.py", command, "--raw", str(self.raw), "--state", str(self.state_path)]), \
+            argv = ["crawl.py", command, "--raw", str(self.raw), "--state", str(self.state_path)]
+            with mock.patch("sys.argv", argv), \
                     quiet(), self.assertRaises(SystemExit) as e:
                 crawl.main()
             self.assertIn("Can't read the state file", str(e.exception))
@@ -681,7 +684,8 @@ class RunLimitsTest(CrawlCase):
         self.save_artist("old-act", 400)
         for command, check in (("due", lambda: "old-act" in crawl.State(self.raw, self.state_path).recrawl),
                                ("rebuild", lambda: self.state_path.exists())):
-            with mock.patch("sys.argv", ["crawl.py", command, "--raw", str(self.raw), "--state", str(self.state_path)]), \
+            argv = ["crawl.py", command, "--raw", str(self.raw), "--state", str(self.state_path)]
+            with mock.patch("sys.argv", argv), \
                     mock.patch.object(crawl, "Fetcher", side_effect=AssertionError("no fetching")), quiet():
                 crawl.main()
             self.assertTrue(check(), command)

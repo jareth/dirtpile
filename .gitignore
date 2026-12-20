@@ -21,3 +21,4 @@ tests/coverage/
 
 # Visual Studio
 .vs/
+.ruff_cache/

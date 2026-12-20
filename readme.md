@@ -421,8 +421,8 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   (lines and branches), prints the missed lines per file and writes
   `tests/coverage/index.html`; `--render` adds the render tests and, through the
   browser's own coverage, `tests/render/output/js-coverage.html` (also
-  `py tests/render.py --coverage`). coverage.py is the project's only dependency, dev
-  only (`py -m pip install -r requirements-dev.txt`); nothing else needs it, and it's not
+  `py tests/render.py --coverage`). coverage.py is a dev-only dependency
+  (`py -m pip install -r requirements-dev.txt`); nothing else needs it, and it's not
   part of `tests/run.py`. First run: Python 92%, app.js 82% of lines; after filling the
   gaps it showed (21 Dec): Python 97%, app.js 99%; the same for site/js after the module
   split. What's left is mostly `main()` printing, the non-Windows lock and a few
@@ -430,10 +430,16 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
 - **Run after every change (decided 20 Dec):** `py tests/run.py` runs whichever suites
   the changes since the last passing run affect (render tests only when the site,
   build.py, serve.py or their inputs changed), and returns at once if nothing did;
-  `--all` runs both. It runs automatically as Claude Code's Stop hook
+  `--all` runs them all. It runs automatically as Claude Code's Stop hook
   (`.claude/settings.json`: a failure keeps Claude working until fixed, but a failure
   Claude couldn't change is shown instead of looping) and as the git pre-commit hook
   (`.githooks/pre-commit`; after a fresh clone, `git config core.hooksPath .githooks`).
+- **Lint (added 21 Dec, review Q8):** ruff, dev only like coverage.py, checks the Python
+  for unused imports and names, undefined names, style errors and common bugs
+  (pyflakes, pycodestyle and bugbear rules, set in `pyproject.toml`): `py -m ruff check`,
+  `--fix` for the fixable ones. `tests/run.py` runs it as a third suite when the Python
+  files change, if ruff is installed. Tests may assign lambdas, and `render.py`'s
+  in-page JavaScript lines may run long.
 - **Found and fixed by the tests (20 Dec):** a long unbroken word or URL in an artist's
   summary widened the artist page on mobile (now `overflow-wrap: break-word` on the
   body); `serve.py` served `data/raw` for `/data/build/../raw/...` (it now resolves the
@@ -570,8 +576,10 @@ The full crawl (7,767 artists) made a single `explore.js` of 28.5 MB (4.6 MB gzi
   would need to track which lists it holds. Worth revisiting only if the core grows past
   about 1 to 2 MB gzipped; region lists alone would be the cheap first step.
 
-All use only the Python standard library (coverage.py, for `tests/cover.py`, is the one
-dev-only exception).
+All use only the Python standard library (coverage.py and ruff, for `tests/cover.py`
+and the lint, are dev-only exceptions). They need Python 3.12 or later: the render tests
+use 3.12's f-strings, and the lint checks for that version (`target-version` in
+`pyproject.toml`). Developed on 3.15.
 
 ```
 py report.py

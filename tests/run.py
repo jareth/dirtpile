@@ -3,7 +3,10 @@
     py tests/run.py            unit tests if any code or test changed, and render tests
                                if the site, build.py, serve.py or the render test
                                inputs changed, since the last run that passed
-    py tests/run.py --all      both suites, whatever changed
+    py tests/run.py --all      every suite, whatever changed
+
+It also runs ruff's lint (pyproject.toml) on the Python files when they changed, if ruff
+is installed (requirements-dev.txt); without it the lint is skipped.
     py tests/run.py --hook     as above, for Claude Code's Stop hook (.claude/settings.json)
                                and the git pre-commit hook (.githooks/pre-commit)
 
@@ -17,6 +20,7 @@ shows the failure to the user instead of looping.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -33,6 +37,10 @@ UNIT = ["common.py", "fetch.py", "page_data.py", "history.py", "crawl.py", "buil
 RENDER = ["common.py", "build.py", "serve.py", "history.py", "fetch.py", "page_data.py", "site/index.html",
           "site/js", "site/style.css", "tests/render.py", "tests/fixtures.py", "tests/site_logic.py",
           "tests/render/baseline"]
+LINT = [p for p in UNIT if not p.startswith(("hosting", "site/"))] + ["pyproject.toml"]
+COMMANDS = {"unit": ["-m", "unittest", "discover", "-s", "tests", "-t", "."],
+            "render": ["tests/render.py"],
+            "lint": ["-m", "ruff", "check", "--output-format", "concise"]}
 SKIP_DIRS = {"__pycache__", "output", "coverage"}
 
 
@@ -77,7 +85,7 @@ def run(cmd):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--all", action="store_true", help="run both suites whatever changed")
+    ap.add_argument("--all", action="store_true", help="run every suite whatever changed")
     ap.add_argument("--hook", action="store_true", help="run as a hook (quiet when nothing changed)")
     args = ap.parse_args()
     hook_input = {}
@@ -89,7 +97,9 @@ def main():
 
     stamp = load_stamp()
     now = {"unit": digest(UNIT), "render": digest(RENDER)}
-    todo = [s for s in ("unit", "render") if args.all or stamp.get(s) != now[s]]
+    if importlib.util.find_spec("ruff"):
+        now["lint"] = digest(LINT)
+    todo = [s for s in now if args.all or stamp.get(s) != now[s]]
     if not todo:
         if not args.hook:
             print("Nothing changed since the last passing run.")
@@ -101,9 +111,8 @@ def main():
             # Same failure, nothing changed since: don't keep Claude in a loop.
             failures.append((suite, stamp.get("failedOutput", {}).get(suite, ""), True))
             continue
-        cmd = ["-m", "unittest", "discover", "-s", "tests", "-t", "."] if suite == "unit" else ["tests/render.py"]
         print(f"Running {suite} tests...", file=sys.stderr if args.hook else sys.stdout, flush=True)
-        code, out = run(cmd)
+        code, out = run(COMMANDS[suite])
         if code == 0:
             stamp[suite] = now[suite]
             stamp.get("failed", {}).pop(suite, None)
@@ -115,16 +124,18 @@ def main():
     save_stamp(stamp)
 
     if not failures:
-        msg = f"Tests passed ({' and '.join(todo)})."
+        names = ", ".join(todo[:-1]) + " and " + todo[-1] if len(todo) > 1 else todo[0]
+        msg = f"Tests passed ({names})."
         print(json.dumps({"systemMessage": msg}) if args.hook else msg)
         return 0
     report = "\n\n".join(f"== {s} tests failed ==\n{out}" for s, out, _ in failures)
-    hint = ("\nRender diffs: tests/render/output/report.html. If a look change is intended, check it, "
-            "then run py tests/render.py --update.")
+    hints = {"render": "\nRender diffs: tests/render/output/report.html. If a look change is intended, "
+                       "check it, then run py tests/render.py --update.",
+             "lint": "\nLint: py -m ruff check --fix fixes some of these; the rules are in pyproject.toml."}
     if args.hook and all(stuck for _, _, stuck in failures):
         print(json.dumps({"systemMessage": "Tests still failing after Claude's last attempt:\n" + report}))
         return 0
-    print(report + (hint if any(s == "render" for s, _, _ in failures) else ""), file=sys.stderr)
+    print(report + "".join(hints.get(s, "") for s, _, _ in failures), file=sys.stderr)
     return 2 if args.hook else 1
 
 

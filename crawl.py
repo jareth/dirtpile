@@ -732,7 +732,8 @@ def cmd_status(state, args):
     sm = latest(state.raw / "sitemap")
     if sm:
         _, todo = pending_episodes(state, args)
-        print(f"Episodes to go:  {len(todo)} (sitemap {sm.name}, --shows {'default' if args.shows == DEFAULT_SHOWS else args.shows})")
+        shows = "default" if args.shows == DEFAULT_SHOWS else args.shows
+        print(f"Episodes to go:  {len(todo)} (sitemap {sm.name}, --shows {shows})")
     else:
         print("Episodes to go:  unknown (no sitemap yet)")
     for group, below in state.exhausted.items():

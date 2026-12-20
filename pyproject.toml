@@ -1,0 +1,18 @@
+# Lint settings for ruff (dev only: requirements-dev.txt). py -m ruff check
+# tests/run.py runs it too when it's installed. No packaging here: the scripts run as they are.
+
+[tool.ruff]
+target-version = "py312"  # the oldest Python the project supports (readme, Running it)
+line-length = 120
+extend-exclude = ["data", "dist", "tests/render/output", "tests/coverage"]
+
+[tool.ruff.lint]
+# Pyflakes (unused imports and names, undefined names), pycodestyle errors and warnings,
+# and the bugbear checks for common mistakes.
+select = ["F", "E", "W", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests may name a short stand-in with a lambda. render.py's long lines are JavaScript
+# run in the page, which reads better unbroken.
+"tests/*" = ["E731"]
+"tests/render.py" = ["E501"]

@@ -61,7 +61,8 @@ def hand_made():
     """Artists with specific relationships the tests check."""
     return [
         artist("moss-arcade", "Moss Arcade", "Brisbane", "qld", ["indie", "rock"],
-               tags="jangle pop, shoegaze, Brisbane, dream pop", sounds_like="For fans of: Velvet Kites, Paper Lanterns",
+               tags="jangle pop, shoegaze, Brisbane, dream pop",
+               sounds_like="For fans of: Velvet Kites, Paper Lanterns",
                summary="Four friends making fuzzy guitar songs in a Brisbane garage.",
                tracks=[track("t-ma-1", "Low Tide", 5, ["indie"], ["triplej"]),
                        track("t-ma-2", "Glass Hours", 90, ["rock"])],

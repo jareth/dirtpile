@@ -41,7 +41,9 @@ live.
   `tests/render/output/report.html`), on the invented dataset in `tests/fixtures.py`.
   Run `py tests/run.py` after every change (it picks the suites the change affects); it
   also runs as a Stop hook and git pre-commit hook (readme, Tests). `py tests/cover.py`
-  measures coverage (coverage.py, dev only: `requirements-dev.txt`).
+  measures coverage (coverage.py, dev only: `requirements-dev.txt`). Lint is ruff, dev
+  only too (`py -m ruff check`, rules in `pyproject.toml`); `tests/run.py` runs it when
+  installed.
 - `data/raw/artists/<slug>.json`: one raw artist record per file (source of truth).
 - `data/raw/homepage/<timestamp>.json`: homepage snapshots (track lists, latest reviews).
 - `data/raw/history/<slug>.json`: fetch history per artist; raw (not rebuildable).
@@ -50,7 +52,7 @@ live.
 
 ## Conventions
 
-- Windows machine; run Python with `py` (Python install manager).
+- Windows machine; run Python with `py` (Python install manager). Python 3.12 or later.
 - Python standard library only, unless a new dependency is clearly worth it. Ask first.
 - Raw JSON is the source of truth. Save records as the site provides them, minus
   site-wide config (keys, analytics). Derived fields belong in a build step, never in

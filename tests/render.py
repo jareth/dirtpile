@@ -187,7 +187,7 @@ class JsCoverage:
 def spans(numbers):
     """[1, 2, 3, 7] -> "1-3, 7"."""
     out, start = [], None
-    for a, b in zip(numbers, numbers[1:] + [None]):
+    for a, b in zip(numbers, numbers[1:] + [None], strict=True):
         start = start or a
         if b != a + 1:
             out.append(f"{start}" if start == a else f"{start}-{a}")
@@ -791,7 +791,7 @@ def controls(dt, base):
     else:
         g = dt.js("document.querySelector('.rel-filter button[data-g]:not([data-g=\"\"])').dataset.g")
         dt.js(f"document.querySelector('.rel-filter [data-g={json.dumps(g)}]').click()")
-        shown = (f"[...document.querySelectorAll('.related .item')].filter(t => !t.hidden)")
+        shown = ("[...document.querySelectorAll('.related .item')].filter(t => !t.hidden)")
         check(f"{shown}.length > 0 && {shown}.every(t => t.dataset.groups.split(' ').includes({json.dumps(g)}))"
               f" && [...document.querySelectorAll('.related .item')].some(t => t.hidden)"
               f" && document.querySelector('.rel-filter [data-g={json.dumps(g)}]').getAttribute('aria-pressed') === 'true'",
@@ -858,7 +858,7 @@ def explore_logic(dt, base, data_dir):
         if got["count"] != len(want):
             problems.append(f"?{query}: says {got['count']} artists, expected {len(want)}")
         if got["slugs"] != want[:site_logic.PAGE_SIZE]:
-            first = next((i for i, (g, w) in enumerate(zip(got["slugs"], want)) if g != w),
+            first = next((i for i, (g, w) in enumerate(zip(got["slugs"], want, strict=False)) if g != w),
                          min(len(got["slugs"]), len(want)))
             problems.append(f"?{query}: list differs from item {first + 1} "
                             f"(page {got['slugs'][first:first + 2]}, expected {want[first:first + 2]})")

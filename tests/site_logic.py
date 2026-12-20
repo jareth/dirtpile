@@ -18,7 +18,7 @@ STATES = {"ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"}  # model.js STATE
 def artists(core):
     out = []
     for row in core["rows"]:
-        a = dict(zip(core["fields"], row))
+        a = dict(zip(core["fields"], row, strict=True))
         a["inferred"] = [{"term": t, "weight": w, "via": v} for t, w, v in a["inferred"]]
         out.append(a)
     return out

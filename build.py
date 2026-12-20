@@ -244,7 +244,7 @@ def load_artists():
     """slug -> pageProps, and slug -> fetch history. Artists whose page has gone (404 on
     the last fetch) are left out."""
     artists, histories, gone = {}, {}, set()
-    for path, rec in iter_json(sorted(RAW.glob("artists/*.json"), key=str)):
+    for _path, rec in iter_json(sorted(RAW.glob("artists/*.json"), key=str)):
         pp = rec.get("pageProps") or {}
         p = pp.get("profile") or {}
         if not is_slug(p.get("slug")):
@@ -263,7 +263,7 @@ def load_homepage():
     {id: review}. These keep freshness current between artist fetches."""
     tracks = collections.defaultdict(dict)
     reviews = collections.defaultdict(dict)
-    for path, snap in iter_json(sorted(RAW.glob("homepage/*.json"), key=str)):
+    for _path, snap in iter_json(sorted(RAW.glob("homepage/*.json"), key=str)):
         ts = snap.get("tracksShowcase") or {}
         totd = ts.get("trackOfTheDay")
         for t in (ts.get("discoverTracks") or []) + (ts.get("popularTracks") or []) + \
@@ -283,7 +283,7 @@ def load_airplay():
     plays = collections.defaultdict(list)  # slug -> [(date, title)]
     names = {}
     seen = set()
-    for path, rec in iter_json(sorted(RAW.glob("episodes/*/*.json"), key=str)):
+    for _path, rec in iter_json(sorted(RAW.glob("episodes/*/*.json"), key=str)):
         if rec.get("episodeId") in seen:
             continue
         seen.add(rec.get("episodeId"))
@@ -751,7 +751,8 @@ def write_site(index):
     folders = sorted(f.name for f in OUT.iterdir() if re.fullmatch(r"\d{8}T\d{6}", f.name))
     for old in folders[:-KEEP_VERSIONS]:
         shutil.rmtree(OUT / old)
-    kb = lambda n: f"{n / 1024:,.0f} KB"
+    def kb(n):
+        return f"{n / 1024:,.0f} KB"
     print(f"wrote {OUT}/home.json ({kb(len(home_text.encode()))}), {version}/core.json "
           f"({kb(len(core_text.encode()))}) and {SHARDS} detail files ({kb(shard_bytes)} in all, "
           f"about {kb(shard_bytes / SHARDS)} each)")

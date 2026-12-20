@@ -51,7 +51,7 @@ def main(argv=None):
     tag_examples, fav_examples, loving_examples = [], [], []
     social = Counter()
 
-    for f, rec in iter_json(files):
+    for _f, rec in iter_json(files):
         pp = rec.get("pageProps", {})
         p = pp.get("profile") or {}
 
@@ -121,7 +121,8 @@ def main(argv=None):
     L += [f"  - {e}" for e in tag_examples]
 
     L.append("\n## Sounds Like\n")
-    L.append(f"- Distinct names: {len(sounds_like)}; mentioned 2+ times: {sum(1 for v in sounds_like.values() if v > 1)}")
+    repeated = sum(1 for v in sounds_like.values() if v > 1)
+    L.append(f"- Distinct names: {len(sounds_like)}; mentioned 2+ times: {repeated}")
     L.append(f"- Most common: {top(sounds_like, 30)}")
 
     L.append("\n## Genres\n")

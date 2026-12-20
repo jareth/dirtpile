@@ -353,7 +353,8 @@ class UploadTest(DeployCase):
         """An interrupted upload leaves <version>.part: it goes before the new copy."""
         cmds, version, _ = self.upload()
         flat = [" ".join(c) for c in cmds]
-        clear = next(i for i, c in enumerate(flat) if c == f"ssh user@host rm -rf public_html/site/data/build/{version}.part")
+        part = f"ssh user@host rm -rf public_html/site/data/build/{version}.part"
+        clear = next(i for i, c in enumerate(flat) if c == part)
         copy = next(i for i, c in enumerate(flat) if c.startswith("scp -r -q") and c.endswith(f"{version}.part"))
         self.assertLess(clear, copy)
 

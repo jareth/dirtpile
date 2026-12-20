@@ -361,7 +361,8 @@ class EdgeCaseTest(unittest.TestCase):
         # a-one reviewed b-two; the review has since dropped off a-one's page.
         hist = {"slug": "a-one", "fetches": [{"crawledAt": fx.iso(40), "status": 200},
                 {"crawledAt": fx.iso(2), "status": 200,
-                 "droppedReviewsByUser": [{"id": "r-x", "reviewedOn": fx.iso(50), "trackId": "t-b", "artist": "b-two"}]}]}
+                 "droppedReviewsByUser": [{"id": "r-x", "reviewedOn": fx.iso(50), "trackId": "t-b",
+                                           "artist": "b-two"}]}]}
         cls.tmp = tempfile.TemporaryDirectory()
         raw = Path(cls.tmp.name) / "data" / "raw"
         for a in arts:
