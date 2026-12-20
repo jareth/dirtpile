@@ -247,6 +247,49 @@ class HostileSlugTest(unittest.TestCase):
         self.assertNotIn("../evil", slugs)
 
 
+class WebLinkTest(unittest.TestCase):
+    """Review S7: artists' links become hrefs, so only real http(s) URLs are kept."""
+
+    def test_good_links_are_kept_as_given(self):
+        for u in ("https://open.spotify.com/artist/x?si=1&nd=1", "http://cheekyleash.com",
+                  "https://www.tiktok.com/@_brycen9_", "https://x.bandcamp.com/album/a-b#t=1"):
+            self.assertEqual(build.web_link(u), u)
+
+    def test_slash_typos_and_case_are_repaired(self):
+        cases = {"https:/www.x.com/a": "https://www.x.com/a", "http:x.com": "http://x.com",
+                 "https:///x.com": "https://x.com", "http:// x.com": "http://x.com",
+                 "Https://X.com/A": "https://X.com/A", "  https://x.com/a \xa0": "https://x.com/a"}
+        for raw, clean in cases.items():
+            self.assertEqual(build.web_link(raw), clean, raw)
+
+    def test_other_schemes_and_broken_links_are_dropped(self):
+        for u in ("javascript:alert(1)", "JAVASCRIPT:alert(1)", " javascript:alert(1)", "data:text/html,x",
+                  "httpjavascript:alert(1)", "http:javascript:alert(1)", "https://x.com\"onmouseover=\"x",
+                  "https://x.com/<script>", "spotify:artist:abc", "//x.com", "https://user:pw@x.com",
+                  "https://x.com:8080/", "https://instagram/name", "https://https://x.com",
+                  "https://x.com/a    https://y.com/b", "https://[::1]/", "https://.x.com", "",
+                  None, 5, ["https://x.com"]):
+            self.assertIsNone(build.web_link(u), u)
+
+    def test_build_keeps_only_clean_links(self):
+        with tempfile.TemporaryDirectory() as d:
+            raw = Path(d) / "data" / "raw"
+            fx.write_raw(d)
+            rec = fx.artist("link-host", "Link Host", "Brisbane", "qld", ["indie"],
+                            tracks=[fx.track("t-l", "Song", 3)],
+                            links={"Website": "javascript:alert(1)", "Instagram": "https:/instagram.com/lh",
+                                   "Youtube": "https://y.com/a  https://y.com/b", "Bandcamp": "https://lh.bandcamp.com"})
+            fx.write_json(raw / "artists" / "link-host.json", rec)
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                index = build.build(now=fx.NOW)
+            finally:
+                os.chdir(cwd)
+        links = next(a for a in index["artists"] if a["slug"] == "link-host")["links"]
+        self.assertEqual(links, {"instagram": "https://instagram.com/lh", "bandcamp": "https://lh.bandcamp.com"})
+
+
 class MainTest(unittest.TestCase):
     def test_show_prints_reasons_in_words(self):
         with tempfile.TemporaryDirectory() as root:

@@ -518,7 +518,9 @@ async function renderArtist(slug, seq) {
   const crumbs = trail.slice(0, -1).filter(s => A.has(s)).map(s => `<a href="/artist/${encodeURIComponent(s)}">${esc(A.get(s).name)}</a>`);
   const topTags = a.tags.slice(0, 3);
   const localLike = `${placeLink(a.region || "")}&mode=any&style=${encodeURIComponent((topTags.length ? topTags : a.genres.map(g => g.toLowerCase())).join(","))}`;
-  const links = Object.entries(d.links || {}).map(([k, v]) => `<a href="${esc(v)}" target="_blank" rel="noopener">${esc(k)}</a>`).join(" · ");
+  // build.py keeps only http(s) links; checked again here because they become hrefs.
+  const links = Object.entries(d.links || {}).filter(([, v]) => /^https?:\/\//i.test(v))
+    .map(([k, v]) => `<a href="${esc(v)}" target="_blank" rel="noopener">${esc(k)}</a>`).join(" · ");
   const styleLink = t => `<a class="chip" href="/explore?style=${encodeURIComponent(t)}">${esc(t)}</a>`;
   // Related artists, with the groups the filter above the list can narrow to.
   const related = (d.related || []).map(r => relatedCard(r, a));

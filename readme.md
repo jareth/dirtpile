@@ -123,7 +123,10 @@ no review links will be missed. At one request per 15+ seconds a crawl manages a
 - **Discovery:** genres, `soundsLike`, `tags`, `favouriteArtists`, `currentlyLoving`
 - **Flags:** `unearthedHigh`, `spamScore`
 - **External links:** Spotify, Apple Music, Bandcamp, SoundCloud, YouTube, Instagram,
-  TikTok, Facebook, Twitter, website
+  TikTok, Facebook, Twitter, website. The build keeps only http(s) links with a real
+  host name (they become hrefs on the page), repairing slash typos like `https:/x.com`
+  and `http:x.com`. On the real data (20 Dec): 35,703 kept as given, 49 repaired, 40
+  dropped (`spotify:` URIs, `https://instagram/name`, two links pasted together).
 - **Tracks:** title, upload date, genres, `playedOn` (triple j / Unearthed / Double J),
   explicit flag, duration, artwork, audio URL; plus the Artist Pick.
   **Only 3 tracks per artist are shown, site-wide**, and they appear to be chosen by the

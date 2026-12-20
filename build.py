@@ -23,6 +23,7 @@ import math
 import os
 import re
 import shutil
+import urllib.parse
 from datetime import datetime, timezone
 
 import history
@@ -85,6 +86,29 @@ TAG_SYNONYMS = {
 # Tags that are about place rather than sound. They'd link artists by geography, which
 # the region filter already covers.
 PLACE_WORDS = {"australia", "australian", "aussie", "aus", "oz", "local"}
+
+
+LINK_SLASHES_RE = re.compile(r"(?i)(https?):/{0,3}\s*")
+HOST_RE = re.compile(r"(?i)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}")
+
+
+def web_link(value):
+    """An artist's own link as a clean http(s) URL, or None. The page renders it as an
+    href, so only http and https with a real host name are kept (no javascript:, data:,
+    user:pass@, or ports). Typos in the slashes are repaired ("https:/www.x.com",
+    "http:x.com", "https:// x.com"), since the artist clearly meant the link; anything
+    with spaces left in it (two links pasted together) is dropped."""
+    if not isinstance(value, str):
+        return None
+    value = LINK_SLASHES_RE.sub(lambda m: m.group(1).lower() + "://", value.strip(), count=1)
+    try:
+        parts = urllib.parse.urlsplit(value)
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not HOST_RE.fullmatch(parts.netloc) \
+            or any(c.isspace() or c in '"<>\\`' for c in value):
+        return None
+    return value
 
 
 def norm_space(s):
@@ -522,8 +546,8 @@ def build(now=None):
                                 list(home_reviews.get(slug, {}).values()))
         rv_ages = [(now - d).total_seconds() / 86400 for d in rv_dates]
         pick = (p.get("artistPick") or [None])[0] if isinstance(p.get("artistPick"), list) else p.get("artistPick")
-        links = {k[len("socialLinks"):].lower(): v for k, v in p.items()
-                 if k.startswith("socialLinks") and isinstance(v, str) and v.startswith("http")}
+        links = {k[len("socialLinks"):].lower(): u for k, v in p.items()
+                 if k.startswith("socialLinks") and (u := web_link(v))}
         docs.append({
             "slug": slug,
             "name": (p.get("profileName") or slug).strip(),
