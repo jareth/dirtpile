@@ -24,6 +24,7 @@ index.html. Afterwards the host keeps the newest two data folders (as build.py d
 locally) and drops hashed files (fonts included) more than a week old.
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -35,6 +36,7 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(ROOT, "site")
 BUILD = os.path.join(ROOT, "data", "build")
+RAW = os.path.join(ROOT, "data", "raw")
 HOSTING = os.path.join(ROOT, "hosting")
 DIST = os.path.join(ROOT, "dist")
 DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
@@ -90,6 +92,119 @@ def check_data(version):
                  "in deploy.py only if they are safe to make public):\n  " + "\n  ".join(problems))
 
 
+# The content check (check_privacy). Review text is matched in 40-character windows
+# taken every 20 characters, so any 60-character run of a review, or a whole review of
+# 40+ characters, is caught; shorter reviews ("love it") are ordinary words and would
+# match tags. Fans' display names aren't matched by value: on the real data hundreds
+# equal an artist's name, a tag or a Sounds Like act. IDs identify them instead.
+# Two things are left out of the text match, because on the real data they matched
+# without being leaks: URLs (an Unearthed link alone is 47 characters), and an artist's
+# own summary as build.py publishes it, which can share copy with a review (a quoted
+# bio, promo text two acts share). Review text anywhere else stops the deploy.
+TEXT_WINDOW, TEXT_STEP = 40, 20
+SUMMARY_CHARS = 300  # build.py publishes the first 300 characters of the summary
+URL_RE = re.compile(r"https?://\S+")
+
+
+def _norm(text):
+    return " ".join(URL_RE.sub(" ", text).split()).casefold()
+
+
+def _own_summary(profile):
+    """An artist's summary exactly as build.py publishes it (norm_space, then 300 chars)."""
+    summary = profile.get("summary")
+    return " ".join(summary.split())[:SUMMARY_CHARS] if isinstance(summary, str) else ""
+
+
+def private_markers(raw):
+    """What must never be published, from the raw files: fan reviewers' IDs and slugs,
+    review IDs, review texts, and (to check stubs against) every slug seen as an artist."""
+    from page_data import artist_slugs
+    fan_ids, review_ids, windows, artists, summaries = set(), set(), set(), set(), set()
+
+    def take_review(r):
+        if r.get("id"):
+            review_ids.add(str(r["id"]))
+        rv = r.get("reviewer") or {}
+        if rv and rv.get("userType") != "artist" and rv.get("id"):
+            fan_ids.add(str(rv["id"]))
+        body = _norm(r.get("body") or "") if isinstance(r.get("body"), str) else ""
+        if len(body) >= TEXT_WINDOW:
+            for i in range(0, len(body) - TEXT_WINDOW + 1, TEXT_STEP):
+                windows.add(body[i:i + TEXT_WINDOW])
+
+    def load(pattern):
+        for path in glob.glob(os.path.join(raw, *pattern)):
+            with open(path, encoding="utf-8") as f:
+                yield json.load(f)
+
+    n_artists = 0
+    for rec in load(("artists", "*.json")):
+        n_artists += 1
+        pp = rec.get("pageProps") or {}
+        artists.add((pp.get("profile") or {}).get("slug"))
+        summaries.add(_own_summary(pp.get("profile") or {}))
+        artists |= artist_slugs(rec)
+        for key in ("reviewsOnArtist", "reviewsByUser"):
+            for r in (pp.get(key) or {}).get("reviews") or []:
+                take_review(r)
+    for rec in load(("homepage", "*.json")):
+        artists |= artist_slugs(rec)
+        for r in (rec.get("reviewsShowcase") or {}).get("reviews") or []:
+            take_review(r)
+    for rec in load(("history", "*.json")):
+        for f in rec.get("fetches") or []:
+            review_ids.update(str(r["id"]) for key in ("droppedReviews", "droppedReviewsByUser")
+                              for r in f.get(key) or [] if r.get("id"))
+    for rec in load(("episodes", "*", "*.json")):
+        artists |= artist_slugs(rec)
+    return {"artists_saved": n_artists, "ids": fan_ids | review_ids, "fan_ids": fan_ids,
+            "windows": windows, "artists": artists - {None}, "summaries": summaries - {""}}
+
+
+def published_strings(version):
+    """Every string in the files the site publishes (keys too), as (file, string)."""
+    folder = os.path.join(BUILD, version)
+    files = [os.path.join(BUILD, "home.json"), os.path.join(folder, "core.json")] + \
+        sorted(glob.glob(os.path.join(folder, "details", "*.json")))
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            stack = [json.load(f)]
+        name = os.path.relpath(path, BUILD).replace(os.sep, "/")
+        while stack:
+            o = stack.pop()
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    yield name, k
+                    stack.append(v)
+            elif isinstance(o, list):
+                stack.extend(o)
+            elif isinstance(o, str):
+                yield name, o
+
+
+def check_privacy(version, raw=None):
+    """Stop if fans' IDs, review IDs or review text appear anywhere in the build, or a
+    linked-only artist (stub) is a slug never seen as an artist (readme, Reviews)."""
+    m = private_markers(raw or RAW)
+    if not m["artists_saved"]:
+        sys.exit(f"Not deploying: no raw artist files in {raw or RAW} to check the build against.")
+    found = {"fan or review IDs": [], "review text": []}
+    for name, s in published_strings(version):
+        if s in m["ids"]:
+            found["fan or review IDs"].append(f"{name}: {s[:8]}...")
+        if len(s) >= TEXT_WINDOW and m["windows"] and s not in m["summaries"]:
+            t = _norm(s)
+            if any(t[i:i + TEXT_WINDOW] in m["windows"] for i in range(len(t) - TEXT_WINDOW + 1)):
+                found["review text"].append(f"{name}: {s[:30]!r}...")
+    with open(os.path.join(BUILD, "home.json"), encoding="utf-8") as f:
+        stubs = json.load(f).get("stubs") or {}
+    found["linked-only artists not seen as artists"] = [s for s in stubs if s not in m["artists"]]
+    problems = [f"{label} ({len(v)}): " + "; ".join(v[:5]) for label, v in found.items() if v]
+    if problems:
+        sys.exit("Not deploying: the build holds data that must never be public:\n  " + "\n  ".join(problems))
+
+
 def assemble():
     """Build dist/ and return (version, hashed file names)."""
     with open(os.path.join(BUILD, "home.json"), encoding="utf-8") as f:
@@ -97,6 +212,7 @@ def assemble():
     if not os.path.isdir(os.path.join(BUILD, version)):
         sys.exit(f"data/build/{version} is missing: run py build.py")
     check_data(version)
+    check_privacy(version)
 
     if os.path.isdir(DIST):
         shutil.rmtree(DIST)

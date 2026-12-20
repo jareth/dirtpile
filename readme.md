@@ -622,6 +622,16 @@ needed).
   into remote commands that include `rm -rf` (added 20 Dec): the data version must be a
   build folder name, `--dir` a plain folder under the home folder (no `..`, `~`, spaces or
   leading `/`), and `--host` a `user@host` or ssh alias that doesn't start with `-`.
+- **Privacy check at deploy (added 20 Dec):** after the field check, deploy.py reads
+  the raw files (about 3s) and stops if the build holds any fan reviewer's ID, any review
+  ID, or review text: a whole review of 40+ characters or any 60-character run of one,
+  ignoring case, spacing and URLs, in any field. Every linked-only artist (stub) must be
+  a slug the raw data shows as an artist. Two things are deliberately not matched:
+  fans' display names (on the real data, 581 equal an artist's name, a tag or a Sounds
+  Like act) and an artist's own summary as the build publishes it, which can share
+  copy with a review (on the real data: a bio and a fan review quoting one another, and
+  promo text two acts share with a review). Short reviews ("love it") aren't matched
+  either, since they're ordinary words.
 - **Test before publishing:** `py serve.py --dist` serves exactly what would be uploaded.
 - **Clean URLs:** `/explore?...` and `/artist/<slug>`; `.htaccess` sends every page path
   to index.html, but not `/data/` (a missing data file is a 404). serve.py does the same

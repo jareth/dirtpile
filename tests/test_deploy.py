@@ -40,7 +40,9 @@ class DeployCase(unittest.TestCase):
         shutil.copytree(ROOT / "site", w / "site")
         shutil.copytree(ROOT / "hosting", w / "hosting")
         shutil.copytree(self.built, w / "build")
-        patches = {"SITE": w / "site", "HOSTING": w / "hosting", "BUILD": w / "build", "DIST": w / "dist"}
+        shutil.copytree(self.root / "data" / "raw", w / "raw")
+        patches = {"SITE": w / "site", "HOSTING": w / "hosting", "BUILD": w / "build", "DIST": w / "dist",
+                   "RAW": w / "raw"}
         for name, path in patches.items():
             p = mock.patch.object(deploy, name, str(path))
             p.start()
@@ -164,6 +166,103 @@ class PublishGuardTest(DeployCase):
         self.edit("home.json", lambda o: o.__setitem__("reviews", []))
         with self.assertRaises(SystemExit):
             deploy.check_data(self.version)
+
+
+class PrivacyTest(DeployCase):
+    """check_privacy (review S5): fans' IDs, review IDs and review text never reach the
+    published files, whatever field they hide in, and stubs are always artists."""
+    LONG = ("This one has been on repeat all week, the second chorus lifts the whole song "
+            "and the bass line sits just right under the vocal.")
+
+    def edit(self, rel, change, folder="build"):
+        p = self.w / folder / rel
+        obj = json.loads(p.read_text(encoding="utf-8"))
+        change(obj)
+        p.write_text(json.dumps(obj), encoding="utf-8")
+
+    def detail(self, change):
+        """Change the first artist's entry in the first non-empty detail shard."""
+        shard = next(p for p in sorted((self.w / "build" / self.version / "details").glob("*.json"))
+                     if json.loads(p.read_text(encoding="utf-8")))
+        self.edit(f"{self.version}/details/{shard.name}", lambda o: change(next(iter(o.values()))))
+
+    def add_fan_review(self, body):
+        """A fan review with `body` on moss-arcade's raw page."""
+        self.edit("artists/moss-arcade.json", lambda o: o["pageProps"]["reviewsOnArtist"]["reviews"].append(
+            fx.review(f"r-long-{len(body)}", 3, "t-ma-1", body=body)), folder="raw")
+
+    def refused(self, what):
+        with self.assertRaises(SystemExit) as e:
+            deploy.check_privacy(self.version)
+        self.assertIn(what, str(e.exception))
+        return str(e.exception)
+
+    def test_fixture_build_passes(self):
+        deploy.check_privacy(self.version)
+
+    def markers(self):
+        return deploy.private_markers(self.w / "raw")
+
+    def test_fan_id_anywhere_stops(self):
+        fan_id = sorted(self.markers()["fan_ids"])[0]
+        self.edit("home.json", lambda o: o["names"].append(["x", fan_id, "Brisbane"]))
+        msg = self.refused("fan or review IDs")
+        self.assertIn("home.json", msg)
+        self.assertNotIn(fan_id, msg)  # shown cut short, not in full
+
+    def test_review_id_as_a_key_stops(self):
+        m = self.markers()
+        review_id = sorted(m["ids"] - m["fan_ids"])[0]
+        self.detail(lambda d: d.__setitem__("links", {review_id: "https://example.com"}))
+        self.refused("fan or review IDs")
+
+    def test_whole_review_text_stops(self):
+        self.add_fan_review(self.LONG)
+        self.detail(lambda d: d.__setitem__("soundsLike", [self.LONG]))
+        self.refused("review text")
+
+    def test_an_excerpt_of_review_text_stops(self):
+        """Any 60-character run, whatever the case and spacing, inside a longer string."""
+        self.add_fan_review(self.LONG)
+        excerpt = self.LONG[23:90].upper().replace(" ", "  ")
+        self.detail(lambda d: d.__setitem__("summary", "Our story: " + excerpt + " and more."))
+        self.refused("review text")
+
+    def test_short_reviews_and_shared_urls_pass(self):
+        """Short reviews are ordinary words, and URLs aren't review text."""
+        url = "https://www.abc.net.au/triplejunearthed/artist/moss-arcade"
+        self.add_fan_review("love it")
+        self.add_fan_review(f"check out {url} now")
+        self.detail(lambda d: d.__setitem__("summary", f"love it. Listen at {url} today"))
+        deploy.check_privacy(self.version)
+
+    def test_artist_own_summary_may_share_text_with_a_review(self):
+        """A bio quoting a review (or a fan quoting the bio) is the artist's own words."""
+        own = "We are a band. " + self.LONG
+        self.add_fan_review(self.LONG)
+        self.edit("artists/moss-arcade.json",
+                  lambda o: o["pageProps"]["profile"].__setitem__("summary", own), folder="raw")
+        published = " ".join(own.split())[:deploy.SUMMARY_CHARS]
+        self.detail(lambda d: d.__setitem__("summary", published))
+        deploy.check_privacy(self.version)
+        # The same text as anyone else's summary, or changed, is still caught.
+        self.detail(lambda d: d.__setitem__("summary", published + " Extra."))
+        self.refused("review text")
+
+    def test_stub_never_seen_as_an_artist_stops(self):
+        self.edit("home.json", lambda o: o["stubs"].__setitem__("only-a-fan", "A Fan"))
+        msg = self.refused("linked-only artists not seen as artists")
+        self.assertIn("only-a-fan", msg)
+
+    def test_no_raw_files_stops(self):
+        shutil.rmtree(self.w / "raw" / "artists")
+        self.refused("no raw artist files")
+
+    def test_assemble_runs_the_check(self):
+        self.edit("home.json", lambda o: o["stubs"].__setitem__("only-a-fan", "A Fan"))
+        with self.assertRaises(SystemExit):
+            self.assemble()
+        self.assertFalse((self.w / "dist").exists())
 
 
 class Recorder:
