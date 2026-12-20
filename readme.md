@@ -331,7 +331,10 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
   retries run out, `FetchError`; timeouts and dropped connections are retried.
 - `build.py`: the build step (offline, about 25s for 7,800 artists). Reads the raw
   artists and episodes and writes the site's files (see "Site data files" below).
-  `--show SLUG` prints one artist's document. It does:
+  `--show SLUG` prints one artist's document. `build()` runs stages, each a top-level
+  function with its inputs passed in (20 Dec, review K1): `load`, `normalise` (tags,
+  Sounds Like, genres), `infer_styles`, `review_links` and `link_graph`,
+  `related_artists` and `artist_document` per artist. It does:
   - tag normalisation: lowercase, hyphens to spaces, synonyms; drops place tags
     (including hashtag forms like "sunshinecoastmusic") and the artist's own name
   - Sounds Like normalisation: strips "for fans of:" lead-ins, merges near-identical
@@ -370,7 +373,7 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   `test_page_data.py` (both page formats, malformed pages), `test_history.py`,
   `test_crawl.py` (queue state, every recrawl trigger, every command with a fake fetcher,
   Ctrl+C keeping progress, the lock, a corrupt state file, unreadable raw files, site
-  failures vs. bugs), `test_build.py` (normalising, related artists, the site files,
+  failures vs. bugs), `test_build.py` (each build stage on its own, normalising, related artists, the site files,
   deterministic builds, links, an empty build, unreadable raw files), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
   `--dist`, the CSP), `test_common.py` (the shared helpers), `test_report.py` and

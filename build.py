@@ -25,6 +25,7 @@ import re
 import shutil
 import sys
 import urllib.parse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import common
@@ -300,16 +301,53 @@ def load_airplay():
     return plays, names, len(seen)
 
 
-def build(now=None):
-    now = now or datetime.now(timezone.utc)
+# --- Stage 1: load -------------------------------------------------------------------
+
+@dataclass
+class Raw:
+    """What the raw files hold, by artist slug."""
+    artists: dict       # slug -> pageProps (saved artists whose page still exists)
+    histories: dict     # slug -> fetch history
+    gone: set           # saved artists whose page has gone
+    home_tracks: dict   # slug -> {track id: track} from homepage snapshots
+    home_reviews: dict  # slug -> {review id: review} from homepage snapshots
+    plays: dict         # slug -> [(date, title)] from episode tracklists
+    play_names: dict    # slug -> the name a tracklist gives
+    episodes: int       # episodes read
+
+
+def load():
     artists, histories, gone = load_artists()
     home_tracks, home_reviews = load_homepage()
-    plays, play_names, n_episodes = load_airplay()
+    plays, play_names, episodes = load_airplay()
+    return Raw(artists, histories, gone, home_tracks, home_reviews, plays, play_names, episodes)
+
+
+# --- Stage 2: normalise tags, Sounds Like and genres ---------------------------------
+
+@dataclass
+class Styles:
+    """Each artist's styles, normalised, and how common each one is."""
+    tags: dict          # slug -> {tag}
+    refs: dict          # slug -> {reference key}: the acts named in Sounds Like
+    ref_df: dict        # reference key -> artists naming it
+    ref_name: dict      # reference key -> the spelling shown
+    tag_df: dict        # tag -> artists using it
+    genres: dict        # slug -> [genre code]
+    name_to_slug: dict  # reference key -> saved artist of that name
+
+    @property
+    def n(self):
+        return max(1, len(self.tags))
+
+    def idf(self, df):
+        return math.log(1 + self.n / df)
+
+
+def normalise(artists):
     regions = {(pp["profile"].get("region"), pp["profile"].get("stateId"))
                for pp in artists.values() if pp["profile"].get("region")}
     place_words = build_place_words(regions)
-
-    # --- Tags and Sounds Like, normalised -------------------------------------------
     tags, refs, ref_display = {}, {}, collections.defaultdict(collections.Counter)
     raw_refs = {slug: [REF_PREFIX_RE.sub("", n).strip() for n in split_list(pp["profile"].get("soundsLike"))]
                 for slug, pp in artists.items()}
@@ -327,21 +365,12 @@ def build(now=None):
                 rs.add(k)
                 ref_display[k][name.strip(" .")] += 1
         refs[slug] = rs
-    ref_df = collections.Counter(k for rs in refs.values() for k in rs)
-    alias = merge_typos(ref_df)
+    # Rare misspellings of a common reference count as that reference.
+    alias = merge_typos(collections.Counter(k for rs in refs.values() for k in rs))
     for slug in refs:
         refs[slug] = {alias.get(k, k) for k in refs[slug]}
     for k, target in alias.items():
         ref_display[target].update(ref_display.pop(k, {}))
-    ref_df = collections.Counter(k for rs in refs.values() for k in rs)
-    ref_name = {k: c.most_common(1)[0][0] for k, c in ref_display.items()}
-
-    tag_df = collections.Counter(t for ts in tags.values() for t in ts)
-    genres = {slug: list(pp["profile"].get("genres") or []) for slug, pp in artists.items()}
-    n = max(1, len(artists))
-
-    def idf(df):
-        return math.log(1 + n / df)
 
     # Sounds Like names that are themselves Unearthed artists we've saved.
     name_to_slug = {}
@@ -349,210 +378,260 @@ def build(now=None):
         k = ref_key(pp["profile"].get("profileName") or "")
         if len(k) >= 4:
             name_to_slug.setdefault(k, slug)
+    return Styles(
+        tags=tags, refs=refs,
+        ref_df=collections.Counter(k for rs in refs.values() for k in rs),
+        ref_name={k: c.most_common(1)[0][0] for k, c in ref_display.items()},
+        tag_df=collections.Counter(t for ts in tags.values() for t in ts),
+        genres={slug: list(pp["profile"].get("genres") or []) for slug, pp in artists.items()},
+        name_to_slug=name_to_slug)
 
-    # --- Style terms ------------------------------------------------------------------
-    # A reference act inherits the tags of the artists who cite it; an artist then gets
-    # inferred style terms from its references (excluding its own contribution).
+
+# --- Stage 3: inferred styles ----------------------------------------------------------
+
+def infer_styles(styles):
+    """slug -> inferred style terms. A reference act inherits the tags of the artists who
+    cite it; an artist then gets style terms from its references (not counting its own
+    contribution)."""
     ref_tag = collections.defaultdict(collections.Counter)
     ref_tagged = collections.Counter()
-    for slug in artists:
-        if not tags[slug]:
+    for slug, ts in styles.tags.items():
+        if not ts:
             continue
-        for k in refs[slug]:
+        for k in styles.refs[slug]:
             ref_tagged[k] += 1
-            ref_tag[k].update(tags[slug])
+            ref_tag[k].update(ts)
+    return {slug: inferred_terms(styles.tags[slug], styles.refs[slug], ref_tag, ref_tagged, styles.ref_name)
+            for slug in styles.tags}
 
-    def inferred_terms(slug):
-        scores, via = collections.Counter(), {}
-        own = tags[slug]
-        for k in sorted(refs[slug]):  # sorted, so ties pick the same reference every build
-            others = ref_tagged[k] - (1 if own else 0)
-            if others < 2:  # one other artist is too thin to say what a reference means
+
+def inferred_terms(own, refs, ref_tag, ref_tagged, ref_name):
+    scores, via = collections.Counter(), {}
+    for k in sorted(refs):  # sorted, so ties pick the same reference every build
+        others = ref_tagged[k] - (1 if own else 0)
+        if others < 2:  # one other artist is too thin to say what a reference means
+            continue
+        for t, c in ref_tag[k].items():
+            c -= 1 if t in own else 0
+            if c <= 0 or t in own:
                 continue
-            for t, c in ref_tag[k].items():
-                c -= 1 if t in own else 0
-                if c <= 0 or t in own:
-                    continue
-                share = c / others * (others / (others + 1))  # smoothed for few citers
-                if c < 2:
-                    continue
-                if share > scores[t]:
-                    scores[t] = share
-                    via[t] = ref_name.get(k, k)
-        return [{"term": t, "weight": round(w, 3), "via": via[t]}
-                for t, w in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:INFERRED_PER_ARTIST]
-                if w >= 0.25]
+            share = c / others * (others / (others + 1))  # smoothed for few citers
+            if c < 2:
+                continue
+            if share > scores[t]:
+                scores[t] = share
+                via[t] = ref_name.get(k, k)
+    return [{"term": t, "weight": round(w, 3), "via": via[t]}
+            for t, w in sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:INFERRED_PER_ARTIST]
+            if w >= 0.25]
 
-    # --- Review links between artists -------------------------------------------------
-    review_links = collections.defaultdict(set)  # reviewer slug -> reviewed slugs
-    stub_names = {}
+
+# --- Stage 4: the link graph -------------------------------------------------------------
+
+def review_links(artists, histories, home_reviews):
+    """reviewer slug -> reviewed slugs, from every review between artists we've seen: on
+    the artists' pages, dropped off them since (history), and on the homepage. Also the
+    names the reviews give artists we haven't saved."""
+    links = collections.defaultdict(set)
+    names = {}
     for slug, pp in artists.items():
         for r in (pp.get("reviewsOnArtist") or {}).get("reviews") or []:
             rv = r.get("reviewer") or {}
             if rv.get("userType") == "artist" and is_slug(rv.get("slug")) and rv["slug"] != slug:
-                review_links[rv["slug"]].add(slug)
-                stub_names.setdefault(rv["slug"], (rv.get("profileName") or "").strip())
+                links[rv["slug"]].add(slug)
+                names.setdefault(rv["slug"], (rv.get("profileName") or "").strip())
         for r in (pp.get("reviewsByUser") or {}).get("reviews") or []:
             a = ((r.get("track") or {}).get("artist") or {})
             if is_slug(a.get("slug")) and a["slug"] != slug:
-                review_links[slug].add(a["slug"])
-                stub_names.setdefault(a["slug"], (a.get("profileName") or "").strip())
+                links[slug].add(a["slug"])
+                names.setdefault(a["slug"], (a.get("profileName") or "").strip())
         # Reviews that have since dropped off either page (history) still link the artists.
         for f in histories[slug].get("fetches") or []:
             for r in f.get("droppedReviews") or []:
                 if is_slug(r.get("reviewer")) and r["reviewer"] != slug:
-                    review_links[r["reviewer"]].add(slug)
+                    links[r["reviewer"]].add(slug)
             for r in f.get("droppedReviewsByUser") or []:
                 if is_slug(r.get("artist")) and r["artist"] != slug:
-                    review_links[slug].add(r["artist"])
+                    links[slug].add(r["artist"])
     for slug, rs in home_reviews.items():
         for r in rs.values():
             rv = r.get("reviewer") or {}
             if rv.get("userType") == "artist" and is_slug(rv.get("slug")) and rv["slug"] != slug:
-                review_links[rv["slug"]].add(slug)
-                stub_names.setdefault(rv["slug"], (rv.get("profileName") or "").strip())
+                links[rv["slug"]].add(slug)
+                names.setdefault(rv["slug"], (rv.get("profileName") or "").strip())
+    return links, names
 
-    def name_of(slug):
-        if slug in artists:
-            return (artists[slug]["profile"].get("profileName") or slug).strip()
-        return stub_names.get(slug) or play_names.get(slug) or slug
 
-    # --- Related artists ----------------------------------------------------------------
+@dataclass
+class Graph:
+    """Who links to whom, for scoring related artists."""
+    reviewed: dict     # slug -> artists it reviewed
+    reviewed_by: dict  # slug -> artists that reviewed it
+    cited_by: dict     # saved artist -> artists naming it in Sounds Like
+    by_tag: dict       # tag -> artists
+    by_ref: dict       # reference key -> artists naming it
+    by_genres: dict    # frozenset of genres -> artists with exactly those, in slug order
+    genre_words: set   # genre codes and names: tags that only repeat a genre
+
+
+def link_graph(styles, reviewed):
     by_tag, by_ref = collections.defaultdict(set), collections.defaultdict(set)
-    cited_by = collections.defaultdict(set)  # saved artist -> artists naming it in Sounds Like
+    cited_by = collections.defaultdict(set)
     by_genres = collections.defaultdict(list)
-    for slug in sorted(artists):
-        if genres[slug]:
-            by_genres[frozenset(genres[slug])].append(slug)
-        for k in refs[slug]:
-            target = name_to_slug.get(k)
+    for slug in sorted(styles.tags):
+        if styles.genres[slug]:
+            by_genres[frozenset(styles.genres[slug])].append(slug)
+        for k in styles.refs[slug]:
+            target = styles.name_to_slug.get(k)
             if target and target != slug:
                 cited_by[target].add(slug)
-        for t in tags[slug]:
-            by_tag[t].add(slug)
-        for k in refs[slug]:
             by_ref[k].add(slug)
-
+        for t in styles.tags[slug]:
+            by_tag[t].add(slug)
     reviewed_by = collections.defaultdict(set)
-    for reviewer, targets in review_links.items():
+    for reviewer, targets in reviewed.items():
         for t in targets:
             reviewed_by[t].add(reviewer)
-    genre_words = {g for gs in genres.values() for g in gs} | \
-        {genre_name(g).lower() for gs in genres.values() for g in gs}
+    genres = styles.genres.values()
+    genre_words = {g for gs in genres for g in gs} | {genre_name(g).lower() for gs in genres for g in gs}
+    return Graph(reviewed, reviewed_by, cited_by, by_tag, by_ref, by_genres, genre_words)
 
-    def related(slug):
-        """Score other artists. Direct links (reviews, naming each other in Sounds Like)
-        count in full; shared references and tags are scaled by genre overlap, so a shared
-        mood tag alone doesn't link a folk singer to a hardcore band."""
-        cand = collections.defaultdict(lambda: {"direct": 0.0, "soft": 0.0, "reasons": []})
 
-        def add(other, code, score, arg, direct):
-            c = cand[other]
-            c["direct" if direct else "soft"] += score
-            c["reasons"].append([code, arg] if arg else [code])
+# --- Stage 5: related artists ------------------------------------------------------------
 
-        for other in review_links.get(slug, ()):
-            add(other, R_REVIEWED, REVIEW_WEIGHT, None, True)
-        for other in reviewed_by.get(slug, ()):
+def related_artists(slug, styles, graph, gone):
+    """Score other artists. Direct links (reviews, naming each other in Sounds Like)
+    count in full; shared references and tags are scaled by genre overlap, so a shared
+    mood tag alone doesn't link a folk singer to a hardcore band."""
+    cand = collections.defaultdict(lambda: {"direct": 0.0, "soft": 0.0, "reasons": []})
+
+    def add(other, code, score, arg, direct):
+        c = cand[other]
+        c["direct" if direct else "soft"] += score
+        c["reasons"].append([code, arg] if arg else [code])
+
+    for other in graph.reviewed.get(slug, ()):
+        add(other, R_REVIEWED, REVIEW_WEIGHT, None, True)
+    for other in graph.reviewed_by.get(slug, ()):
+        if other != slug:
+            add(other, R_REVIEWED_BY, REVIEW_WEIGHT, None, True)
+    for k in styles.refs[slug]:
+        target = styles.name_to_slug.get(k)
+        if target and target != slug:
+            add(target, R_SAYS_LIKE, REVIEW_WEIGHT, None, True)
+    for other in graph.cited_by.get(slug, ()):
+        add(other, R_CITED_BY, REVIEW_WEIGHT, None, True)
+
+    shared_refs = collections.defaultdict(list)
+    for k in styles.refs[slug]:
+        for other in graph.by_ref[k]:
             if other != slug:
-                add(other, R_REVIEWED_BY, REVIEW_WEIGHT, None, True)
-        for k in refs[slug]:
-            target = name_to_slug.get(k)
-            if target and target != slug:
-                add(target, R_SAYS_LIKE, REVIEW_WEIGHT, None, True)
-        for other in cited_by.get(slug, ()):
-            add(other, R_CITED_BY, REVIEW_WEIGHT, None, True)
+                shared_refs[other].append(k)
+    for other, ks in shared_refs.items():
+        ks.sort(key=lambda k: (styles.ref_df[k], k))
+        add(other, R_SHARED_REF, sum(styles.idf(styles.ref_df[k]) for k in ks) * 0.6,
+            ", ".join(styles.ref_name.get(k, k) for k in ks[:3]), False)
 
-        shared_refs = collections.defaultdict(list)
-        for k in refs[slug]:
-            for other in by_ref[k]:
-                if other != slug:
-                    shared_refs[other].append(k)
-        for other, ks in shared_refs.items():
-            ks.sort(key=lambda k: (ref_df[k], k))
-            add(other, R_SHARED_REF, sum(idf(ref_df[k]) for k in ks) * 0.6,
-                ", ".join(ref_name.get(k, k) for k in ks[:3]), False)
+    shared_tags = collections.defaultdict(list)
+    for t in styles.tags[slug]:
+        if styles.tag_df[t] > styles.n * 0.2 or t in graph.genre_words:
+            continue  # too common, or just repeats a genre
+        for other in graph.by_tag[t]:
+            if other != slug:
+                shared_tags[other].append(t)
+    for other, ts in shared_tags.items():
+        ts.sort(key=lambda t: (styles.tag_df[t], t))
+        add(other, R_SHARED_TAG, sum(styles.idf(styles.tag_df[t]) for t in ts) * 0.4, ", ".join(ts[:4]), False)
 
-        shared_tags = collections.defaultdict(list)
-        for t in tags[slug]:
-            if tag_df[t] > n * 0.2 or t in genre_words:
-                continue  # too common, or just repeats a genre
-            for other in by_tag[t]:
-                if other != slug:
-                    shared_tags[other].append(t)
-        for other, ts in shared_tags.items():
-            ts.sort(key=lambda t: (tag_df[t], t))
-            add(other, R_SHARED_TAG, sum(idf(tag_df[t]) for t in ts) * 0.4, ", ".join(ts[:4]), False)
+    g = set(styles.genres.get(slug, []))
+    for other, c in cand.items():
+        og = set(styles.genres.get(other, []))
+        j = len(g & og) / len(g | og) if g and og else 0.5  # unknown: neutral
+        c["score"] = c["direct"] + c["soft"] * (0.3 + 0.7 * j) + j
+    # Fallback for artists with few other links: same genre set exactly.
+    if g and len(cand) < 5:
+        for other in graph.by_genres.get(frozenset(g), ())[:10]:
+            if other != slug and other not in cand:
+                cand[other] = {"score": 1.0, "reasons": [
+                    [R_GENRE, ", ".join(genre_name(x) for x in sorted(g))]]}
+    out = []
+    for other, c in cand.items():
+        if not c["reasons"] or c["score"] < 1.0 or other in gone:
+            continue
+        out.append({"slug": other, "score": round(c["score"], 2), "reasons": c["reasons"]})
+    out.sort(key=lambda x: (-x["score"], x["slug"]))  # ties by slug, so builds repeat
+    return out[:RELATED_PER_ARTIST]
 
-        g = set(genres.get(slug, []))
-        for other, c in cand.items():
-            og = set(genres.get(other, []))
-            j = len(g & og) / len(g | og) if g and og else 0.5  # unknown: neutral
-            c["score"] = c["direct"] + c["soft"] * (0.3 + 0.7 * j) + j
-        # Fallback for artists with few other links: same genre set exactly.
-        if g and len(cand) < 5:
-            for other in by_genres.get(frozenset(g), ())[:10]:
-                if other != slug and other not in cand:
-                    cand[other] = {"score": 1.0, "reasons": [
-                        [R_GENRE, ", ".join(genre_name(x) for x in sorted(g))]]}
-        out = []
-        for other, c in cand.items():
-            if not c["reasons"] or c["score"] < 1.0 or other in gone:
-                continue
-            out.append({"slug": other, "score": round(c["score"], 2), "reasons": c["reasons"]})
-        out.sort(key=lambda x: (-x["score"], x["slug"]))  # ties by slug, so builds repeat
-        return out[:RELATED_PER_ARTIST]
 
-    # --- Artist documents ---------------------------------------------------------------
+# --- Stage 6: artist documents -----------------------------------------------------------
+
+def artist_document(slug, raw, styles, now):
+    """Everything about one artist except its related artists and inferred styles."""
+    pp = raw.artists[slug]
+    p = pp["profile"]
+    tracks = p.get("tracks") or []
+    fetches = raw.histories[slug].get("fetches") or []
+    # Every track we know of: shown now, shown on an earlier fetch, or on the homepage.
+    known_tracks = tracks + [t for f in fetches for t in f.get("droppedTracks") or []] + \
+        list(raw.home_tracks.get(slug, {}).values())
+    uploads = [d for d in (parse_time(t.get("uploadedOn")) for t in known_tracks) if d]
+    pl = raw.plays.get(slug, [])
+    pl_dates = [d for d, _ in pl if d]
+    reviews = (pp.get("reviewsOnArtist") or {})
+    rv_dates = review_dates(reviews.get("reviews") or [],
+                            [r for f in fetches for r in f.get("droppedReviews") or []],
+                            list(raw.home_reviews.get(slug, {}).values()))
+    rv_ages = [(now - d).total_seconds() / 86400 for d in rv_dates]
+    pick = (p.get("artistPick") or [None])[0] if isinstance(p.get("artistPick"), list) else p.get("artistPick")
+    return {
+        "slug": slug,
+        "name": (p.get("profileName") or slug).strip(),
+        "region": p.get("region"),
+        "state": STATES.get(p.get("stateId"), (p.get("stateId") or "").upper()),
+        "genres": [genre_name(g) for g in styles.genres[slug]],
+        "tags": sorted(styles.tags[slug], key=lambda t: (styles.tag_df[t], t)),
+        "soundsLike": sorted((styles.ref_name.get(k, k) for k in styles.refs[slug]), key=str.lower),
+        "summary": norm_space(p.get("summary") or "")[:300],
+        "pick": (pick or {}).get("title", "").strip() or None,
+        "latestUpload": day(max(uploads)) if uploads else None,
+        "playedOn": sorted({s for t in tracks for s in (t.get("playedOn") or [])}),
+        "plays": len(pl),
+        "plays90": sum(1 for d in pl_dates if (now - d).days < 90),
+        "lastPlayed": day(max(pl_dates)) if pl_dates else None,
+        "reviews": max((reviews.get("pagination") or {}).get("total") or 0, len(rv_dates)),
+        "lastReviewed": day(max(rv_dates)) if rv_dates else None,
+        "reviews30": sum(1 for a in rv_ages if a < 30),
+        # Recent review activity: each review counts 1 when new, fading over about 3
+        # weeks. From the page's newest 20, earlier fetches and homepage snapshots.
+        "reviewBuzz": round(sum(math.exp(-max(a, 0) / REVIEW_FADE_DAYS) for a in rv_ages), 2),
+        "links": {k[len("socialLinks"):].lower(): u for k, v in p.items()
+                  if k.startswith("socialLinks") and (u := web_link(v))},
+    }
+
+
+DOC_ORDER = ["slug", "name", "region", "state", "genres", "tags", "soundsLike", "inferred", "summary", "pick",
+             "latestUpload", "playedOn", "plays", "plays90", "lastPlayed", "reviews", "lastReviewed",
+             "reviews30", "reviewBuzz", "links", "related"]
+
+
+def build(now=None, raw=None):
+    """The site's index from the raw files: each stage above in turn."""
+    now = now or datetime.now(timezone.utc)
+    raw = raw or load()
+    styles = normalise(raw.artists)
+    inferred = infer_styles(styles)
+    reviewed, review_names = review_links(raw.artists, raw.histories, raw.home_reviews)
+    graph = link_graph(styles, reviewed)
     docs = []
-    for slug, pp in sorted(artists.items()):
-        p = pp["profile"]
-        tracks = p.get("tracks") or []
-        fetches = histories[slug].get("fetches") or []
-        # Every track we know of: shown now, shown on an earlier fetch, or on the homepage.
-        known_tracks = tracks + [t for f in fetches for t in f.get("droppedTracks") or []] + \
-            list(home_tracks.get(slug, {}).values())
-        uploads = [d for d in (parse_time(t.get("uploadedOn")) for t in known_tracks) if d]
-        played_on = sorted({s for t in tracks for s in (t.get("playedOn") or [])})
-        pl = plays.get(slug, [])
-        pl_dates = [d for d, _ in pl if d]
-        reviews = (pp.get("reviewsOnArtist") or {})
-        rv_dates = review_dates(reviews.get("reviews") or [],
-                                [r for f in fetches for r in f.get("droppedReviews") or []],
-                                list(home_reviews.get(slug, {}).values()))
-        rv_ages = [(now - d).total_seconds() / 86400 for d in rv_dates]
-        pick = (p.get("artistPick") or [None])[0] if isinstance(p.get("artistPick"), list) else p.get("artistPick")
-        links = {k[len("socialLinks"):].lower(): u for k, v in p.items()
-                 if k.startswith("socialLinks") and (u := web_link(v))}
-        docs.append({
-            "slug": slug,
-            "name": (p.get("profileName") or slug).strip(),
-            "region": p.get("region"),
-            "state": STATES.get(p.get("stateId"), (p.get("stateId") or "").upper()),
-            "genres": [genre_name(g) for g in genres[slug]],
-            "tags": sorted(tags[slug], key=lambda t: (tag_df[t], t)),
-            "soundsLike": sorted((ref_name.get(k, k) for k in refs[slug]), key=str.lower),
-            "inferred": inferred_terms(slug),
-            "summary": norm_space(p.get("summary") or "")[:300],
-            "pick": (pick or {}).get("title", "").strip() or None,
-            "latestUpload": day(max(uploads)) if uploads else None,
-            "playedOn": played_on,
-            "plays": len(pl),
-            "plays90": sum(1 for d in pl_dates if (now - d).days < 90),
-            "lastPlayed": day(max(pl_dates)) if pl_dates else None,
-            "reviews": max((reviews.get("pagination") or {}).get("total") or 0, len(rv_dates)),
-            "lastReviewed": day(max(rv_dates)) if rv_dates else None,
-            "reviews30": sum(1 for a in rv_ages if a < 30),
-            # Recent review activity: each review counts 1 when new, fading over about 3
-            # weeks. From the page's newest 20, earlier fetches and homepage snapshots.
-            "reviewBuzz": round(sum(math.exp(-max(a, 0) / REVIEW_FADE_DAYS) for a in rv_ages), 2),
-            "links": links,
-            "related": related(slug),
-        })
+    for slug in sorted(raw.artists):
+        d = artist_document(slug, raw, styles, now)
+        d["inferred"] = inferred[slug]
+        d["related"] = related_artists(slug, styles, graph, raw.gone)
+        docs.append({k: d[k] for k in DOC_ORDER})
 
     # Artists that only appear as review links: their name, nothing else.
-    linked = {r["slug"] for d in docs for r in d["related"]} - set(artists)
-    stubs = {s: name_of(s) for s in sorted(linked)}
+    linked = {r["slug"] for d in docs for r in d["related"]} - set(raw.artists)
+    stubs = {s: review_names.get(s) or raw.play_names.get(s) or s for s in sorted(linked)}
 
     vocab = collections.Counter()
     for d in docs:
@@ -561,8 +640,8 @@ def build(now=None):
     region_count = collections.Counter((d["region"], d["state"]) for d in docs if d["region"])
     return {
         "builtAt": now.isoformat(timespec="seconds"),
-        "counts": {"artists": len(docs), "stubs": len(stubs), "episodes": n_episodes, "gone": len(gone)},
-        "airplayFrom": day(min((d for ps in plays.values() for d, _ in ps if d), default=None)),
+        "counts": {"artists": len(docs), "stubs": len(stubs), "episodes": raw.episodes, "gone": len(raw.gone)},
+        "airplayFrom": day(min((d for ps in raw.plays.values() for d, _ in ps if d), default=None)),
         "regions": [{"region": r, "state": s, "aliases": REGION_ALIASES.get(r, []), "artists": c}
                     for (r, s), c in sorted(region_count.items())],
         "styles": [{"term": t, "artists": c} for t, c in vocab.most_common()],

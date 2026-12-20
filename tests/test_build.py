@@ -397,5 +397,87 @@ class EdgeCaseTest(unittest.TestCase):
         self.assertEqual(set(d["links"]), {"bandcamp"})
 
 
+def pp(slug, name=None, tags="", sounds_like="", genres=("indie",), region="Perth", state="wa", reviews=(), by_user=()):
+    """A pageProps as load_artists returns it."""
+    return fx.artist(slug, name if name is not None else slug.title(), region, state, list(genres), tags=tags,
+                     sounds_like=sounds_like, reviews=reviews, by_user=by_user)["pageProps"]
+
+
+class StageTest(unittest.TestCase):
+    """Each stage of build() on its own (review K1), with only what it needs."""
+
+    def test_normalise(self):
+        s = build.normalise({
+            "a": pp("a", "Moss Arcade", tags="Dream Pop, Perth, moss arcade, shoegaze",
+                    sounds_like="For fans of: Velvet Kites and Night Owls"),
+            "b": pp("b", tags="dream-pop", sounds_like="Velvet Kites; Moss Arcade", genres=("rock", "indie")),
+            "c": pp("c", sounds_like="Velvet Kitess"),
+            "d": pp("d", sounds_like="Night Owls"),  # "X and Y" splits when both are known acts
+        })
+        self.assertEqual(s.tags["a"], {"dream pop", "shoegaze"})  # place and own name dropped
+        self.assertEqual(s.refs["a"], {"velvetkites", "nightowls"})  # lead-in removed, "and" split
+        self.assertEqual(s.refs["c"], {"velvetkites"})  # a rare misspelling merged
+        self.assertEqual(s.ref_df["velvetkites"], 3)
+        self.assertEqual(s.ref_name["velvetkites"], "Velvet Kites")
+        self.assertEqual(s.tag_df["dream pop"], 2)
+        self.assertEqual(s.name_to_slug["mossarcade"], "a")
+        self.assertEqual(s.genres["b"], ["rock", "indie"])
+        self.assertEqual(s.n, 4)
+
+    def test_inferred_terms(self):
+        # Three other artists cite Velvet Kites: two tag themselves shoegaze, one jangle.
+        ref_tag = {"vk": collections.Counter({"shoegaze": 2, "jangle": 1})}
+        ref_tagged = collections.Counter({"vk": 3})
+        got = build.inferred_terms(set(), {"vk"}, ref_tag, ref_tagged, {"vk": "Velvet Kites"})
+        self.assertEqual(got, [{"term": "shoegaze", "weight": 0.5, "via": "Velvet Kites"}])
+        # The artist's own tags aren't suggested, and its own contribution doesn't count.
+        self.assertEqual(build.inferred_terms({"shoegaze"}, {"vk"}, ref_tag, ref_tagged, {}), [])
+        # One other citer is too thin to go on.
+        self.assertEqual(build.inferred_terms(set(), {"vk"}, ref_tag, collections.Counter({"vk": 1}), {}), [])
+
+    def test_review_links(self):
+        artists = {
+            "a": pp("a", reviews=[fx.review("r1", 1, "t", ("b", "B")), fx.review("r2", 1, "t")]),  # b reviewed a; a fan
+            "b": pp("b", by_user=[fx.review("r3", 1, "t", artist=("stub-act", "Stub Act"))]),  # b reviewed stub-act
+        }
+        histories = {"a": {"fetches": [{"droppedReviewsByUser": [{"artist": "b"}]}]}, "b": {"fetches": []}}
+        home = {"b": {"r4": fx.review("r4", 1, "t", ("c-act", "C Act"))}}
+        links, names = build.review_links(artists, histories, home)
+        self.assertEqual({k: sorted(v) for k, v in links.items()},
+                         {"a": ["b"], "b": ["a", "stub-act"], "c-act": ["b"]})
+        self.assertEqual(names, {"b": "B", "stub-act": "Stub Act", "c-act": "C Act"})
+
+    def test_related_artists(self):
+        artists = {"a": pp("a", tags="shoegaze, noise", sounds_like="Velvet Kites, Bee Hive"),
+                   "bee": pp("bee", "Bee Hive", tags="shoegaze"),
+                   "c": pp("c", tags="noise", sounds_like="Velvet Kites"),
+                   "f": pp("f", sounds_like="Velvet Kites", genres=("folk",)),
+                   "d": pp("d"), "e": pp("e")}
+        styles = build.normalise(artists)
+        graph = build.link_graph(styles, {"d": {"a"}})
+        got = {r["slug"]: [x[0] for x in r["reasons"]] for r in build.related_artists("a", styles, graph, set())}
+        self.assertEqual(got["d"], [build.R_REVIEWED_BY])
+        self.assertEqual(got["bee"][0], build.R_SAYS_LIKE)
+        self.assertIn(build.R_SHARED_REF, got["c"])
+        self.assertNotIn("f", got)  # the same reference, but no genre in common: too weak
+        self.assertNotIn("d", [r["slug"] for r in build.related_artists("a", styles, graph, {"d"})])  # gone
+        # Few links: artists with exactly the same genres fill in.
+        lonely = build.related_artists("e", styles, graph, set())
+        self.assertEqual([r["reasons"] for r in lonely if r["slug"] == "d"], [[[build.R_GENRE, "Indie"]]])
+
+    def test_artist_document(self):
+        raw = build.Raw(artists={"a": pp("a", reviews=[fx.review("r1", 5, "t")])},
+                        histories={"a": {"fetches": [{"droppedTracks": [fx.track("old", "Old", 40)],
+                                                      "droppedReviews": [{"id": "r0", "reviewedOn": fx.iso(50)}]}]}},
+                        gone=set(), home_tracks={"a": {"new": fx.track("new", "New", 1)}}, home_reviews={},
+                        plays={"a": [(build.parse_time(fx.iso(10)), "x"), (build.parse_time(fx.iso(100)), "y")]},
+                        play_names={}, episodes=1)
+        d = build.artist_document("a", raw, build.normalise(raw.artists), fx.NOW)
+        self.assertEqual(d["latestUpload"], fx.iso(1)[:10])  # the homepage's newer track
+        self.assertEqual((d["plays"], d["plays90"]), (2, 1))
+        self.assertEqual((d["reviews"], d["lastReviewed"]), (2, fx.iso(5)[:10]))  # incl. one dropped off
+        self.assertNotIn("related", d)
+
+
 if __name__ == "__main__":
     unittest.main()
