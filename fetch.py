@@ -10,13 +10,12 @@ import datetime as dt
 import email.utils
 import http.client
 import random
-import sys
 import time
 import urllib.error
 import urllib.request
 import urllib.robotparser
 
-from common import BASE
+from common import BASE, Abort
 
 MIN_DELAY = 15.0
 RETRY_STATUSES = (429, 500, 502, 503, 504)
@@ -63,7 +62,7 @@ def user_agent(name, contact=""):
 class Fetcher:
     def __init__(self, delay, user_agent):
         if delay < MIN_DELAY:
-            sys.exit(f"Delay must be at least {MIN_DELAY:.0f} seconds.")
+            raise Abort(f"Delay must be at least {MIN_DELAY:.0f} seconds.")
         self.delay = delay
         self.user_agent = user_agent
         self.last_request = 0.0
@@ -72,7 +71,7 @@ class Fetcher:
         try:
             self.robots.read()
         except Exception as e:  # robots unreachable: be conservative and stop
-            sys.exit(f"Could not read robots.txt ({e}); stopping.")
+            raise Abort(f"Could not read robots.txt ({e}); stopping.") from e
 
     def wait(self):
         # At least `delay` seconds between requests, plus a little jitter.

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import serve
+from common import Abort
 
 
 class TranslatePathTest(unittest.TestCase):
@@ -165,7 +166,7 @@ class HeadersTest(unittest.TestCase):
             path = os.path.join(d, ".htaccess")
             with open(path, "w", encoding="utf-8") as f:
                 f.write('Header always set X-Content-Type-Options "nosniff"\n')
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(Abort):
                 serve.host_csp(path)
 
 

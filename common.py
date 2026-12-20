@@ -78,6 +78,12 @@ def write_json(path, obj):
     write_text(path, json.dumps(obj, ensure_ascii=False, indent=2))
 
 
+class Abort(Exception):
+    """A problem that ends the command, with a message for the person running it. Library
+    code raises it, so callers and tests can catch it; only a script's main() turns it
+    into an exit (review C4)."""
+
+
 class RawFileError(Exception):
     """A saved JSON file can't be read: cut short, not UTF-8, not JSON, or not an object."""
 

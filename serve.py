@@ -34,7 +34,7 @@ def host_csp(path=HTACCESS):
     with open(path, encoding="utf-8") as f:
         m = re.search(r'^\s*Header always set Content-Security-Policy "([^"]+)"', f.read(), re.M)
     if not m:
-        sys.exit(f"No Content-Security-Policy line in {path}")
+        raise common.Abort(f"No Content-Security-Policy line in {path}")
     return m.group(1)
 
 

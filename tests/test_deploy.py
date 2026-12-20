@@ -14,6 +14,7 @@ from unittest import mock
 import deploy
 import serve
 from tests import fixtures as fx
+from common import Abort
 
 ROOT = Path(__file__).resolve().parent.parent
 # The font files style.css asks for: Latin and Latin Extended for each family.
@@ -90,7 +91,7 @@ class AssembleTest(DeployCase):
 
     def test_missing_build_folder_stops(self):
         shutil.rmtree(self.w / "build" / self.version)
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(Abort):
             self.assemble()
 
     def test_index_must_refer_to_each_file_once(self):
@@ -99,7 +100,7 @@ class AssembleTest(DeployCase):
         for broken in (text.replace('"/js/main.js"', '"/js/main.js?v=1"'),
                        text.replace('"/style.css"', '"/style.css?v=1"')):
             page.write_text(broken, encoding="utf-8")
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(Abort):
                 self.assemble()
 
     def test_index_referring_to_a_missing_module_stops(self):
@@ -107,7 +108,7 @@ class AssembleTest(DeployCase):
         page = self.w / "site" / "index.html"
         page.write_text(page.read_text(encoding="utf-8").replace(
             "</head>", '<link rel="modulepreload" href="/js/gone.js">\n</head>'), encoding="utf-8")
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             self.assemble()
         self.assertIn("gone.js", str(e.exception))
 
@@ -146,7 +147,7 @@ class AssembleTest(DeployCase):
     def test_css_referring_to_a_missing_font_stops(self):
         fonts = self.fake_fonts()
         (fonts / "syne-latin.woff2").unlink()
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             self.assemble()
         self.assertIn("syne-latin.woff2", str(e.exception))
 
@@ -173,31 +174,31 @@ class PublishGuardTest(DeployCase):
                      if json.loads(p.read_text(encoding="utf-8")))
         self.edit(f"{self.version}/details/{shard.name}",
                   lambda o: next(iter(o.values())).__setitem__("reviewer", "A Fan"))
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             deploy.check_data(self.version)
         self.assertIn("reviewer", str(e.exception))
 
     def test_extra_core_or_home_field_stops(self):
         self.edit(f"{self.version}/core.json", lambda o: o["fields"].append("reviewText"))
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(Abort):
             deploy.check_data(self.version)
 
     def test_empty_build_stops(self):
         """Review K5: a build with no artists is never published."""
         self.edit(f"{self.version}/core.json", lambda o: o.__setitem__("rows", []))
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             deploy.check_data(self.version)
         self.assertIn("no artists", str(e.exception))
 
     def test_extra_fresh_field_stops(self):
         self.edit("home.json", lambda o: o["fresh"]["fields"].append("reviewText"))
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             deploy.check_data(self.version)
         self.assertIn("home.json fresh", str(e.exception))
 
     def test_extra_home_field_stops(self):
         self.edit("home.json", lambda o: o.__setitem__("reviews", []))
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(Abort):
             deploy.check_data(self.version)
 
 
@@ -225,7 +226,7 @@ class PrivacyTest(DeployCase):
             fx.review(f"r-long-{len(body)}", 3, "t-ma-1", body=body)), folder="raw")
 
     def refused(self, what):
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             deploy.check_privacy(self.version)
         self.assertIn(what, str(e.exception))
         return str(e.exception)
@@ -293,7 +294,7 @@ class PrivacyTest(DeployCase):
 
     def test_assemble_runs_the_check(self):
         self.edit("home.json", lambda o: o["stubs"].__setitem__("only-a-fan", "A Fan"))
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(Abort):
             self.assemble()
         self.assertFalse((self.w / "dist").exists())
 
@@ -324,7 +325,7 @@ class UploadTest(DeployCase):
 
     def assert_refused(self, **kw):
         """The upload stops before running ssh or scp at all."""
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             self.upload(**kw)
         self.assertEqual(self.rec.cmds, [], kw)
         self.assertIn("Not uploading", str(e.exception))
@@ -405,7 +406,7 @@ class UploadTest(DeployCase):
     def test_modules_folder_is_checked(self):
         """The folder name goes unquoted into find ... -exec rm -rf on the host."""
         for bad in ("js/../..", "js/abc", "js/0123456789; rm -rf ~", "0123456789", "js/0123456789/", None):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(Abort):
                 deploy.check_upload_inputs("user@host", deploy.DEFAULT_DIR, "20261220T101500", bad)
 
     def test_ordinary_inputs_pass(self):
@@ -426,7 +427,7 @@ class UploadTest(DeployCase):
 
         with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
                 mock.patch.object(deploy.subprocess, "run", fail_on_scp), \
-                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(Abort) as e:
             deploy.upload("user@host", "public_html/site", built, names)
         self.assertIn("failed (1)", str(e.exception))
         self.assertEqual(calls[-1][0], "scp")  # nothing ran after it
@@ -435,7 +436,7 @@ class UploadTest(DeployCase):
     def test_missing_ssh_says_how_to_get_it(self):
         built, names = self.assemble()
         with mock.patch.object(deploy.shutil, "which", return_value=None), \
-                mock.patch.object(deploy.subprocess, "run") as run, self.assertRaises(SystemExit) as e:
+                mock.patch.object(deploy.subprocess, "run") as run, self.assertRaises(Abort) as e:
             deploy.upload("user@host", "public_html/site", built, names)
         self.assertIn("OpenSSH", str(e.exception))
         run.assert_not_called()

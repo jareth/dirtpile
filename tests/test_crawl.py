@@ -15,6 +15,7 @@ import history
 from fetch import FetchError
 from tests import fixtures as fx
 from tests.test_page_data import next_data_page
+from common import Abort
 
 REAL_NOW = dt.datetime.now(dt.timezone.utc)
 
@@ -376,7 +377,7 @@ class LockTest(CrawlCase):
     def test_second_run_stops_with_the_first_runs_process_id(self):
         lock = self.state_path.with_suffix(".lock")
         with crawl.CrawlLock(lock):
-            with self.assertRaises(SystemExit) as e:
+            with self.assertRaises(Abort) as e:
                 with crawl.CrawlLock(lock):
                     self.fail("got the lock twice")
             self.assertIn(str(crawl.os.getpid()), str(e.exception))
@@ -462,7 +463,7 @@ class SitemapCommandTest(CrawlCase):
 
     def test_missing_or_empty_sitemap_stops_without_saving(self):
         for body in (None, b"<urlset></urlset>"):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(Abort):
                 self.sitemap(body)
             self.assertFalse((self.raw / "sitemap").exists())
 
@@ -492,7 +493,7 @@ class HomepageCommandTest(CrawlCase):
 
     def test_nothing_usable_stops_without_saving(self):
         for props in (None, {"nothing": "here"}):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(Abort):
                 self.homepage(props)
             self.assertFalse((self.raw / "homepage").exists())
 
@@ -607,7 +608,7 @@ class CorruptRawTest(CrawlCase):
         for body in (b"{cut", b'{"episodes": "no"}'):
             self.save("sitemap/20261201T000000Z.json", {})
             (self.raw / "sitemap" / "20261201T000000Z.json").write_bytes(body)
-            with self.assertRaises(SystemExit) as e:
+            with self.assertRaises(Abort) as e:
                 crawl.pending_episodes(self.state, Namespace(shows="all"))
             self.assertIn("py crawl.py sitemap", str(e.exception))
 
@@ -647,7 +648,7 @@ class RunLimitsTest(CrawlCase):
 
     def test_no_sitemap_says_what_to_run(self):
         (self.raw / "sitemap" / "20261201T000000Z.json").unlink()
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(Abort) as e:
             crawl.pending_episodes(self.state, self.args())
         self.assertIn("py crawl.py sitemap", str(e.exception))
 

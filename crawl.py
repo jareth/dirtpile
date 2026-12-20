@@ -61,7 +61,7 @@ from pathlib import Path
 
 import common
 import history
-from common import (ARTIST_URL, ARTIST_URL_RE, BASE, HOME_URL, RawFileError, check_slug, is_slug, iter_json,
+from common import (ARTIST_URL, Abort, ARTIST_URL_RE, BASE, HOME_URL, RawFileError, check_slug, is_slug, iter_json,
                     now_iso, parse_time, read_json, stamp, write_json)
 from fetch import Fetcher, FetchError, RobotsDisallowed, user_agent
 from page_data import (PageFormatError, artist_slugs, clean_page_props, extract_artist, extract_episode,
@@ -91,7 +91,7 @@ MISSING_RECHECK_DAYS = 365  # 404'd slugs are tried again after this long
 
 # --- State ------------------------------------------------------------------
 
-class StateFileError(Exception):
+class StateFileError(Abort):
     """data/state/crawl.json can't be read. Never replaced silently: the 404s and failures
     in it can't be rebuilt from the raw files."""
 
@@ -115,8 +115,8 @@ class CrawlLock:
             f.seek(0)
             owner = f.read().strip() or "unknown"
             f.close()
-            sys.exit(f"Another crawl command is running (process {owner}); run one at a time. "
-                     f"Lock: {self.path}")
+            raise Abort(f"Another crawl command is running (process {owner}); run one at a time. "
+                        f"Lock: {self.path}") from None
         f.seek(0)
         f.truncate()
         f.write(str(os.getpid()))
@@ -282,12 +282,12 @@ def cmd_sitemap(state, fetcher, args):
     print(f"Fetching {SITEMAP_URL}", flush=True)
     body = fetcher.get_bytes(SITEMAP_URL)
     if body is None:
-        sys.exit("Sitemap not found (404).")
+        raise Abort("Sitemap not found (404).")
     if body[:2] == b"\x1f\x8b":
         body = gzip.decompress(body)
     episodes, other = parse_sitemap(body.decode("utf-8", errors="replace"))
     if not episodes:
-        sys.exit("No episode URLs in the sitemap; its structure may have changed.")
+        raise Abort("No episode URLs in the sitemap; its structure may have changed.")
     path = state.raw / "sitemap" / f"{stamp()}.json"
     write_json(path, {"crawledAt": now_iso(), "url": SITEMAP_URL,
                       "episodes": episodes, "otherUrls": other})
@@ -304,7 +304,7 @@ def cmd_homepage(state, fetcher, args):
     print(f"Fetching {HOME_URL}", flush=True)
     html = fetcher.get(HOME_URL)
     if html is None:
-        sys.exit("Homepage not found (404).")
+        raise Abort("Homepage not found (404).")
     try:
         # The props holding every homepage section: tracksShowcase (newest, popular and
         # track of the day) and reviewsShowcase (latest reviews), among others.
@@ -314,7 +314,7 @@ def cmd_homepage(state, fetcher, args):
         try:
             showcase, meta = find_props(html, "discoverTracks")
         except PageFormatError as e2:
-            sys.exit(f"Homepage: {e2}")
+            raise Abort(f"Homepage: {e2}") from e2
         sections = {"tracksShowcase": showcase}
     sections = clean_page_props(sections)
     path = state.raw / "homepage" / f"{stamp()}.json"
@@ -336,13 +336,13 @@ def episode_path(state, ep):
 def pending_episodes(state, args):
     sm = latest(state.raw / "sitemap")
     if sm is None:
-        sys.exit("No sitemap saved yet. Run: py crawl.py sitemap")
+        raise Abort("No sitemap saved yet. Run: py crawl.py sitemap")
     try:
         episodes = read_json(sm).get("episodes")
     except RawFileError as e:
         episodes = e
     if not isinstance(episodes, list):
-        sys.exit(f"Can't read the episode list in {sm}. Move it aside and run: py crawl.py sitemap")
+        raise Abort(f"Can't read the episode list in {sm}. Move it aside and run: py crawl.py sitemap")
     wanted = show_filter(args.shows)
     todo = [e for e in episodes
             if wanted(e)
@@ -772,7 +772,7 @@ def main():
             return cmd_status(State(args.raw, args.state), args)
         with CrawlLock(Path(args.state).with_suffix(".lock")):
             run_command(args)
-    except StateFileError as e:
+    except Abort as e:  # StateFileError too
         sys.exit(str(e))
 
 
@@ -793,7 +793,7 @@ def run_command(args):
         print("\nStopped; progress saved. Run the same command again to carry on.")
     except (RobotsDisallowed, FetchError) as e:
         state.save()
-        sys.exit(f"Stopped: {e}. Progress saved.")
+        raise Abort(f"Stopped: {e}. Progress saved.") from e
     except BaseException:
         state.save()  # then the traceback: a bug, not the site
         raise

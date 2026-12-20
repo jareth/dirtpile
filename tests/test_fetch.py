@@ -8,6 +8,7 @@ import warnings
 from unittest import mock
 
 import fetch
+from common import Abort
 
 
 def make_fetcher(allowed=True, delay=15.0):
@@ -63,12 +64,12 @@ class FetcherTest(unittest.TestCase):
         self.addCleanup(out.__exit__, None, None, None)
 
     def test_delay_below_minimum_stops(self, sleep):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(Abort):
             make_fetcher(delay=5)
 
     def test_unreadable_robots_stops(self, sleep):
         with mock.patch.object(fetch.urllib.robotparser.RobotFileParser, "read", side_effect=OSError("down")):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(Abort):
                 fetch.Fetcher(15, "ua")
 
     def test_robots_disallow_raises_without_requesting(self, sleep):

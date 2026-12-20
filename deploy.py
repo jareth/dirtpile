@@ -36,6 +36,7 @@ import sys
 from pathlib import Path
 
 import common
+from common import Abort
 
 ROOT = common.ROOT
 SITE = ROOT / "site"
@@ -67,7 +68,7 @@ def hash_font_urls(css, names):
     def swap(m):
         key = f"fonts/{m.group(1)}"
         if key not in names:
-            sys.exit(f"site/style.css refers to /{key}, which site/fonts/ doesn't have")
+            raise Abort(f"site/style.css refers to /{key}, which site/fonts/ doesn't have")
         return f"/fonts/{names[key]}"
     return re.sub(r"/fonts/([\w.-]+\.woff2)", swap, css)
 
@@ -84,7 +85,7 @@ def check_data(version):
     if set(core["fields"]) - CORE_FIELDS:
         problems.append(f"core.json: {sorted(set(core['fields']) - CORE_FIELDS)}")
     if not core.get("rows") or not home.get("names"):
-        sys.exit(f"Not deploying: the build in {BUILD} has no artists (review K5).")
+        raise Abort(f"Not deploying: the build in {BUILD} has no artists (review K5).")
     extra = set()
     for path in (BUILD / version / "details").iterdir():
         for d in json.loads(path.read_text(encoding="utf-8")).values():
@@ -92,7 +93,7 @@ def check_data(version):
     if extra:
         problems.append(f"details: {sorted(extra)}")
     if problems:
-        sys.exit("Not deploying: the build has fields the site doesn't publish (update the lists "
+        raise Abort("Not deploying: the build has fields the site doesn't publish (update the lists "
                  "in deploy.py only if they are safe to make public):\n  " + "\n  ".join(problems))
 
 
@@ -189,7 +190,7 @@ def check_privacy(version, raw=None):
     linked-only artist (stub) is a slug never seen as an artist (readme, Reviews)."""
     m = private_markers(raw or RAW)
     if not m["artists_saved"]:
-        sys.exit(f"Not deploying: no raw artist files in {raw or RAW} to check the build against.")
+        raise Abort(f"Not deploying: no raw artist files in {raw or RAW} to check the build against.")
     found = {"fan or review IDs": [], "review text": []}
     for name, s in published_strings(version):
         if s in m["ids"]:
@@ -202,14 +203,14 @@ def check_privacy(version, raw=None):
     found["linked-only artists not seen as artists"] = [s for s in stubs if s not in m["artists"]]
     problems = [f"{label} ({len(v)}): " + "; ".join(v[:5]) for label, v in found.items() if v]
     if problems:
-        sys.exit("Not deploying: the build holds data that must never be public:\n  " + "\n  ".join(problems))
+        raise Abort("Not deploying: the build holds data that must never be public:\n  " + "\n  ".join(problems))
 
 
 def assemble():
     """Build dist/ and return (version, hashed file names)."""
     version = json.loads((BUILD / "home.json").read_text(encoding="utf-8"))["version"]
     if not (BUILD / version).is_dir():
-        sys.exit(f"data/build/{version} is missing: run py build.py")
+        raise Abort(f"data/build/{version} is missing: run py build.py")
     check_data(version)
     check_privacy(version)
 
@@ -232,7 +233,7 @@ def assemble():
     names["style.css"] = hashed("style.css", css)
     (DIST / names["style.css"]).write_bytes(css)
     if page.count('"/style.css"') != 1:
-        sys.exit('site/index.html should refer to "/style.css" exactly once')
+        raise Abort('site/index.html should refer to "/style.css" exactly once')
     page = page.replace('"/style.css"', f'"/{names["style.css"]}"')
     names["js"], page = copy_modules(page)
     with open(DIST / "index.html", "w", encoding="utf-8", newline="\n") as f:
@@ -255,9 +256,9 @@ def copy_modules(page):
     modules = {p.name: p.read_bytes() for p in sorted((SITE / "js").iterdir(), key=str)}
     digest = hashlib.sha256(b"".join(n.encode() + b"\0" + d + b"\0" for n, d in modules.items())).hexdigest()[:10]
     if page.count('<script type="module" src="/js/main.js">') != 1:
-        sys.exit('site/index.html should load "/js/main.js" as a module exactly once')
+        raise Abort('site/index.html should load "/js/main.js" as a module exactly once')
     if missing := sorted(set(re.findall(r'"/js/([^"]*)"', page)) - set(modules)):
-        sys.exit(f"site/index.html refers to modules that aren't in site/js/: {', '.join(missing)}")
+        raise Abort(f"site/index.html refers to modules that aren't in site/js/: {', '.join(missing)}")
     (DIST / "js" / digest).mkdir(parents=True)
     for name, data in modules.items():
         (DIST / "js" / digest / name).write_bytes(data)
@@ -289,21 +290,21 @@ def check_upload_inputs(host, remote, version, js_folder="js/0000000000"):
     if not (isinstance(js_folder, str) and JS_FOLDER_RE.fullmatch(js_folder)):
         problems.append(f"modules folder {js_folder!r}: expected js/ and a 10-character hash")
     if problems:
-        sys.exit("Not uploading:\n  " + "\n  ".join(problems))
+        raise Abort("Not uploading:\n  " + "\n  ".join(problems))
 
 
 def run(cmd, capture=False):
     print("  $ " + " ".join(cmd))
     r = subprocess.run(cmd, capture_output=capture, text=True)
     if r.returncode:
-        sys.exit(f"failed ({r.returncode}){': ' + r.stderr.strip() if capture and r.stderr else ''}")
+        raise Abort(f"failed ({r.returncode}){': ' + r.stderr.strip() if capture and r.stderr else ''}")
     return r.stdout if capture else ""
 
 
 def upload(host, remote, version, names):
     ssh, scp = shutil.which("ssh"), shutil.which("scp")
     if not (ssh and scp):
-        sys.exit("ssh and scp are needed (Windows: Settings > Optional features > OpenSSH Client)")
+        raise Abort("ssh and scp are needed (Windows: Settings > Optional features > OpenSSH Client)")
     check_upload_inputs(host, remote, version, names["js"])
     data = f"{remote}/data/build"
     have = run([ssh, host, f"mkdir -p {data} && test -d {data}/{version} && echo have || echo need"],
@@ -351,13 +352,16 @@ def main():
     ap.add_argument("--dir", default=os.environ.get("TOPSOIL_DIR", DEFAULT_DIR),
                     help=f"site folder on the host, from your home folder (default {DEFAULT_DIR})")
     args = ap.parse_args()
-    version, names = assemble()
-    if not args.upload:
-        print("Not uploaded. To publish: py deploy.py --upload --host user@host")
-        return
-    if not args.host:
-        sys.exit("Give the SSH destination: --host user@host (or set TOPSOIL_SSH)")
-    upload(args.host, args.dir.rstrip("/"), version, names)
+    try:
+        version, names = assemble()
+        if not args.upload:
+            print("Not uploaded. To publish: py deploy.py --upload --host user@host")
+            return
+        if not args.host:
+            raise Abort("Give the SSH destination: --host user@host (or set TOPSOIL_SSH)")
+        upload(args.host, args.dir.rstrip("/"), version, names)
+    except Abort as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":

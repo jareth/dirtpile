@@ -595,6 +595,11 @@ py build.py                               # then: py serve.py, and open http://1
 py deploy.py --upload --host user@host    # publish (see Hosting)
 ```
 
+A problem that ends a command (a missing sitemap, a build deploy.py won't publish, a
+second crawl running) is raised as `common.Abort` with a message for the person running
+it; only each script's `main()` turns it into an exit, so the functions can be called
+and tested without ending the process (21 Dec, review C4).
+
 The scripts find `data/` from their own folder, so they work from any folder. If the raw
 files give no artists, build.py writes nothing and keeps the last build, and deploy.py
 refuses to publish a build with no artists (added 20 Dec; before, running build.py from
