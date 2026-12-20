@@ -38,9 +38,13 @@ class FakeFetcher:
     def get(self, url, retries=3):
         self.urls.append(url)
         page = self.pages.get(url)
-        if isinstance(page, Exception):
+        if isinstance(page, BaseException):
             raise page
         return page
+
+    def get_bytes(self, url, retries=3):
+        page = self.get(url, retries)
+        return page.encode() if isinstance(page, str) else page
 
 
 class CrawlCase(unittest.TestCase):
@@ -401,5 +405,152 @@ class LockTest(CrawlCase):
         self.assertTrue(self.state_path.exists())
 
 
+class CorruptStateTest(CrawlCase):
+    """A state file that can't be read stops with how to recover, never a raw traceback
+    and never a silent reset (its 404s and failures can't be rebuilt)."""
+
+    def setUp(self):
+        super().setUp()
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def test_unreadable_state_file_stops_with_a_way_out(self):
+        for content in (b"{not json", b"[1, 2]", b"\xff\xfe\x00garbage"):
+            self.state_path.write_bytes(content)
+            with self.assertRaises(crawl.StateFileError) as e:
+                crawl.State(self.raw, self.state_path)
+            self.assertIn("crawl.py rebuild", str(e.exception))
+            self.assertEqual(self.state_path.read_bytes(), content)  # left as it was
+
+    def test_main_turns_it_into_a_message(self):
+        self.state_path.write_text("{not json", encoding="utf-8")
+        for command in ("status", "rebuild"):
+            with mock.patch("sys.argv", ["crawl.py", command, "--raw", str(self.raw), "--state", str(self.state_path)]), \
+                    quiet(), self.assertRaises(SystemExit) as e:
+                crawl.main()
+            self.assertIn("Can't read the state file", str(e.exception))
+
+
+class SitemapCommandTest(CrawlCase):
+    def sitemap(self, body):
+        f = FakeFetcher({crawl.SITEMAP_URL: body})
+        with quiet():
+            crawl.cmd_sitemap(self.state, f, Namespace())
+        return json.loads(next((self.raw / "sitemap").glob("*.json")).read_text(encoding="utf-8"))
+
+    def test_plain_and_gzipped(self):
+        import gzip
+        for body in (SitemapTest.XML.encode(), gzip.compress(SitemapTest.XML.encode())):
+            for p in (self.raw / "sitemap").glob("*.json") if (self.raw / "sitemap").exists() else []:
+                p.unlink()
+            saved = self.sitemap(body)
+            self.assertEqual([e["id"] for e in saved["episodes"]], ["101", "202", "303"])
+            self.assertEqual(len(saved["otherUrls"]), 1)
+
+    def test_missing_or_empty_sitemap_stops_without_saving(self):
+        for body in (None, b"<urlset></urlset>"):
+            with self.assertRaises(SystemExit):
+                self.sitemap(body)
+            self.assertFalse((self.raw / "sitemap").exists())
+
+
+class HomepageCommandTest(CrawlCase):
+    TRACKS = {"discoverTracks": [{"id": "t1", "artist": {"slug": "from-tracks"}}]}
+    REVIEWS = {"reviews": [{"id": "r1", "track": {"artist": {"slug": "from-reviews"}}}]}
+
+    def homepage(self, page_props):
+        f = FakeFetcher({crawl.HOME_URL: next_data_page(page_props) if page_props is not None else None})
+        with quiet():
+            crawl.cmd_homepage(self.state, f, Namespace())
+        return json.loads(next((self.raw / "homepage").glob("*.json")).read_text(encoding="utf-8"))
+
+    def test_saves_sections_and_queues_their_artists(self):
+        saved = self.homepage({"tracksShowcase": self.TRACKS, "reviewsShowcase": self.REVIEWS,
+                               "searchConfig": {"key": "never-saved"}})
+        self.assertIn("reviewsShowcase", saved)
+        self.assertNotIn("searchConfig", saved)
+        self.assertEqual(set(self.state.queue), {"from-tracks", "from-reviews"})
+        self.assertTrue(self.state_path.exists())
+
+    def test_falls_back_to_the_track_lists(self):
+        saved = self.homepage({"somewhere": self.TRACKS})
+        self.assertEqual(saved["tracksShowcase"], self.TRACKS)
+        self.assertEqual(set(self.state.queue), {"from-tracks"})
+
+    def test_nothing_usable_stops_without_saving(self):
+        for props in (None, {"nothing": "here"}):
+            with self.assertRaises(SystemExit):
+                self.homepage(props)
+            self.assertFalse((self.raw / "homepage").exists())
+
+
+class OfflineCommandTest(CrawlCase):
+    def args(self, **kw):
+        return Namespace(**{"shows": crawl.DEFAULT_SHOWS, "delay": 15.0, "show": 20, **kw})
+
+    def test_status_counts(self):
+        self.save_artist("a", 1)
+        self.save_artist("b", 1)
+        self.state.enqueue({"c"}, "t")
+        self.state.missing["gone"] = ago(1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            crawl.cmd_status(self.state, self.args())
+        text = out.getvalue()
+        for line in ("Artists saved:   2", "Artists queued:  1", "404s recorded:   1",
+                     "Episodes to go:  unknown (no sitemap yet)"):
+            self.assertIn(line, text)
+
+    def test_due_lists_what_the_plan_found(self):
+        self.save_artist("old-act", 400)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            crawl.cmd_due(self.state, self.args())
+        self.assertIn("old-act", self.state.recrawl)
+        self.assertIn("old-act: age", out.getvalue())
+
+
+class MainTest(CrawlCase):
+    def main(self, *argv, fetcher=None):
+        with mock.patch("sys.argv", ["crawl.py", *argv, "--raw", str(self.raw), "--state", str(self.state_path)]), \
+                mock.patch.object(crawl, "Fetcher", return_value=fetcher or mock.Mock(requests=0)):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                crawl.main()
+        return out.getvalue()
+
+    def test_ctrl_c_saves_progress_to_carry_on_from(self):
+        """The crawler's promise: stop any time, run the same command again to go on."""
+        self.state.queue = {"first": {}, "second": {}, "third": {}}
+        self.state.save()
+        page = lambda slug: next_data_page({"profile": {"slug": slug, "tracks": []}})
+        f = FakeFetcher({crawl.ARTIST_URL.format(slug="first"): page("first"),
+                         crawl.ARTIST_URL.format(slug="second"): KeyboardInterrupt()})
+        f.requests = 2
+        out = self.main("artists", "--recrawl", "none", fetcher=f)
+        self.assertIn("progress saved", out)
+        again = crawl.State(self.raw, self.state_path)
+        self.assertEqual(list(again.queue), ["second", "third"])
+        self.assertTrue((self.raw / "artists" / "first.json").exists())
+        with crawl.CrawlLock(self.state_path.with_suffix(".lock")):  # and the lock is free
+            pass
+
+    def test_bad_arguments_stop_before_any_request(self):
+        for argv in (["fetch-everything"], ["artists", "--recrawl", "sometimes"], ["artists", "--limit", "x"]):
+            with mock.patch("sys.argv", ["crawl.py", *argv]), contextlib.redirect_stderr(io.StringIO()), \
+                    mock.patch.object(crawl, "Fetcher") as fetcher, self.assertRaises(SystemExit):
+                crawl.main()
+            fetcher.assert_not_called()
+
+    def test_delay_under_15_seconds_is_refused(self):
+        import fetch
+        with mock.patch.object(fetch.urllib.robotparser.RobotFileParser, "read",
+                               side_effect=AssertionError("no network in tests")), \
+                mock.patch("sys.argv", ["crawl.py", "artists", "--delay", "5", "--raw", str(self.raw),
+                                        "--state", str(self.state_path)]), self.assertRaises(SystemExit) as e:
+            crawl.main()
+        self.assertIn("at least 15", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
+

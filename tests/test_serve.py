@@ -1,5 +1,7 @@
 """serve.py: the local server lays files out like the host, and never serves the raw crawl."""
+import contextlib
 import http.server
+import io
 import os
 import tempfile
 import threading
@@ -88,6 +90,56 @@ class TranslatePathTest(unittest.TestCase):
                 self.skipTest("can't make a symlink or junction here")
         self.assertTrue((link / "artists" / "x.json").exists())  # the link itself works
         self.assertTrue(self.is_missing("/data/build/linked/artists/x.json"))
+
+
+class DistModeTest(unittest.TestCase):
+    """py serve.py --dist serves dist/ (what deploy.py uploads) the same way."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name in ("ROOT", "SITE", "DATA"):  # main() changes SITE and DATA: put them back
+            patcher = mock.patch.object(serve, name, getattr(serve, name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        serve.ROOT = str(self.root)
+
+    def run_main(self, *argv):
+        started = {}
+
+        class FakeServer:
+            def __init__(self, address, handler):
+                started["address"] = address
+
+            def serve_forever(self):
+                raise KeyboardInterrupt
+
+        with mock.patch("sys.argv", ["serve.py", *argv]), \
+                mock.patch.object(serve.http.server, "ThreadingHTTPServer", FakeServer), \
+                contextlib.redirect_stdout(io.StringIO()):
+            serve.main()
+        return started
+
+    def test_serves_dist_and_still_never_the_raw_crawl(self):
+        dist = self.root / "dist"
+        for rel in ("index.html", "app.abc123.js", "data/build/home.json", "data/raw/artists/x.json"):
+            (dist / rel).parent.mkdir(parents=True, exist_ok=True)
+            (dist / rel).write_text("x", encoding="utf-8")
+        started = self.run_main("--dist", "9999")
+        self.assertEqual(started["address"], ("127.0.0.1", 9999))  # this machine only
+        h = serve.Handler.__new__(serve.Handler)
+        h.directory = serve.SITE
+        path = lambda url: Path(h.translate_path(url)).resolve()
+        self.assertEqual(path("/app.abc123.js"), (dist / "app.abc123.js").resolve())
+        self.assertEqual(path("/data/build/home.json"), (dist / "data/build/home.json").resolve())
+        self.assertEqual(path("/artist/x"), (dist / "index.html").resolve())
+        self.assertFalse(path("/data/raw/artists/x.json").exists())
+
+    def test_missing_dist_stops(self):
+        with self.assertRaises(SystemExit) as e:
+            self.run_main("--dist")
+        self.assertIn("py deploy.py", str(e.exception))
 
 
 class HeadersTest(unittest.TestCase):

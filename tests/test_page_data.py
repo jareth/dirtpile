@@ -53,6 +53,17 @@ class RscTest(unittest.TestCase):
         with self.assertRaises(pd.PageFormatError):
             pd.extract_episode(bad)
 
+    def test_malformed_rows_are_skipped(self):
+        """A row that isn't JSON, a text row cut short, and a reference to a row that
+        never came: the rest of the page still reads, and the dangling reference stays
+        as text rather than failing the page."""
+        payload = ('zz{{{ not a row\n'
+                   '0:{"profile":{"slug":"moss-arcade","tracks":"$9"}}\n'
+                   '5:{not json\n'
+                   '3:T20,cut sho')
+        props, _ = pd.extract_artist(rsc_page(payload), "moss-arcade")
+        self.assertEqual(props["profile"], {"slug": "moss-arcade", "tracks": "$9"})
+
     def test_ref_cycles_stop(self):
         parsed = {"1": "$1"}
         self.assertEqual(pd.resolve_refs("$1", parsed), "$1")

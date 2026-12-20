@@ -45,6 +45,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -53,6 +54,7 @@ sys.path.insert(0, ROOT)
 import build  # noqa: E402
 import serve  # noqa: E402
 from tests import fixtures  # noqa: E402
+from tests import site_logic  # noqa: E402
 
 BASELINE = os.path.join(HERE, "render", "baseline")
 OUTPUT = os.path.join(HERE, "render", "output")
@@ -444,6 +446,111 @@ def hostile_urls():
     return urls
 
 
+def parity_problems(dt):
+    """freshness() and REASONS in app.js against freshness() and reason_text() in
+    build.py, which pick the home page's fresh list and word build.py --show."""
+    problems = []
+    dt.js("loadCore()", await_promise=True)
+    now = datetime.fromisoformat(dt.js("X.builtAt"))
+    rows = dt.js("ARTISTS.map(a => [a, freshness(a)])")
+    for a, js in rows:
+        py = build.freshness(a, now)
+        if abs(py - js) > 1e-9:
+            problems.append(f"freshness of {a['slug']}: app.js {js:.6f}, build.py {py:.6f}")
+    if not rows:
+        problems.append("no artists loaded to compare freshness")
+    for code in range(dt.js("REASONS.length")):
+        js = dt.js(f"REASONS[{code}]('ARG', 'This Act', 'Other Act')")
+        py = build.reason_text(code, "ARG", "This Act", "Other Act")
+        if js != py:
+            problems.append(f"reason {code}: app.js {js!r}, build.py {py!r}")
+    return problems[:8]
+
+
+# Added to the loaded data in the page: an artist, a linked-only artist and a detail
+# record with markup in every field the pages show (review: test gaps, escaping).
+HOSTILE_SETUP = """(async () => {
+  await loadCore();
+  const H = %s;
+  const a = { ...ARTISTS[0], slug: 'hostile-act', name: H + ' Name', region: H + 'Town', state: 'QLD',
+    genres: [H + 'Genre'], tags: [H + 'tag', 'indie'], inferred: [{ term: H + 'inf', weight: 0.5, via: H + 'Via' }] };
+  ARTISTS.push(a); A.set(a.slug, a);
+  X.stubs['hostile-stub'] = H + 'Stub';
+  shards.set(shardOf('hostile-act'), Promise.resolve({ 'hostile-act': {
+    summary: H + 'summary', soundsLike: [H + 'like'], links: { [H + 'site']: 'https://x.example/' + H },
+    related: [[0, 50, [0], [2, H + 'reason']], ['hostile-stub', 40, [1]]] } }));
+  return true;
+})()""" % json.dumps(XSS + "\"&'")
+
+
+def hostile_names(dt, base):
+    """Markup in artist data shows as text on explore, artist and linked-only pages."""
+    marker = XSS + "\"&'"
+    probe = f"!!(window.__xss || document.getElementById({json.dumps(XSS_ID)}))"
+    dt.call("Page.navigate", url=base + "/")
+    wait_for(dt, "typeof loadCore === 'function'")
+    dt.js(HOSTILE_SETUP, await_promise=True)
+    problems = []
+    for path, shows in ((f"/explore?style={urllib.parse.quote(marker + 'tag')}", marker + " Name"),
+                        ("/artist/hostile-act", marker + " Name"),
+                        ("/artist/hostile-stub", marker + "Stub")):
+        dt.js(f"go({json.dumps(path)})")  # in the page, so the added data stays
+        if not wait_for(dt, f"document.querySelector('#view').textContent.includes({json.dumps(shows)})"):
+            problems.append(f"{path}: the name didn't show as text")
+        dt.pump(0.3)
+        if dt.js(probe):
+            problems.append(f"{path}: markup from the data was injected")
+    return problems
+
+
+def explore_logic(dt, base, data_dir):
+    """Explore's filters, matching and sorts against tests/site_logic.py's model of them,
+    then Show more and the list coming back after Back. Returns problems."""
+    home, core = site_logic.load_build(data_dir)
+    now = site_logic.parse(home["builtAt"])
+    problems = []
+    done = "document.querySelector('.results .item, .results .empty')"
+    for query in site_logic.queries(core):
+        want = site_logic.expected(core, now, query)
+        dt.call("Page.navigate", url=f"{base}/explore?{query}")
+        if not wait_for(dt, done):
+            problems.append(f"?{query}: list didn't render")
+            continue
+        got = dt.js(site_logic.PAGE_RESULTS)
+        if got["count"] != len(want):
+            problems.append(f"?{query}: says {got['count']} artists, expected {len(want)}")
+        if got["slugs"] != want[:site_logic.PAGE_SIZE]:
+            first = next((i for i, (g, w) in enumerate(zip(got["slugs"], want)) if g != w),
+                         min(len(got["slugs"]), len(want)))
+            problems.append(f"?{query}: list differs from item {first + 1} "
+                            f"(page {got['slugs'][first:first + 2]}, expected {want[first:first + 2]})")
+    fresh = [row[home["fresh"]["fields"].index("slug")] for row in home["fresh"]["rows"]]
+    if fresh != site_logic.expected(core, now, "")[:len(fresh)]:
+        problems.append(f"home's fresh list {fresh[:3]}... isn't the top of the unfiltered explore list")
+    if not problems and len(core["rows"]) <= site_logic.PAGE_SIZE:
+        problems.append("the test data has too few artists to check Show more")
+    if problems:
+        return problems
+
+    # Show more adds the rest, and Back from an artist comes back to the longer list.
+    want = site_logic.expected(core, now, "")
+    dt.call("Page.navigate", url=f"{base}/explore")
+    wait_for(dt, done)
+    dt.js("document.querySelector('#show-more').click()")
+    dt.pump(0.3)
+    got = dt.js(site_logic.PAGE_RESULTS)["slugs"]
+    if got != want[:2 * site_logic.PAGE_SIZE]:
+        problems.append(f"Show more: {len(got)} listed, expected {min(len(want), 2 * site_logic.PAGE_SIZE)} in order")
+    dt.js("document.querySelector('.results .item a.name').click()")
+    if not wait_for(dt, "!!document.querySelector('#view h1') && location.pathname.startsWith('/artist/')"):
+        problems.append("Show more: opening an artist from the list failed")
+        return problems
+    dt.js("history.back()")
+    if not wait_for(dt, f"document.querySelectorAll('.results .item').length > {site_logic.PAGE_SIZE}"):
+        problems.append("Back: the list came back without the artists Show more added")
+    return problems
+
+
 def real_screens():
     """The real build's screens: the fixture's artist pages become real artists."""
     with open(os.path.join(ROOT, "data", "build", "home.json"), encoding="utf-8") as f:
@@ -519,6 +626,10 @@ def main():
         shard_ok = js == py
         print(f"{'ok  ' if shard_ok else 'FAIL'} shardOf (app.js) matches shard_of (build.py)"
               + ("" if shard_ok else f": {js} vs {py}"))
+        parity = parity_problems(dt)
+        shard_ok = shard_ok and not parity
+        print(f"{'ok  ' if not parity else 'FAIL'} freshness and reason wording match build.py"
+              + "".join(f"\n       {e}" for e in parity))
 
         # Values from the URL must show as text, never become markup (review S1: sort= once
         # went into the Clear all link unescaped).
@@ -561,6 +672,17 @@ def main():
         print(f"{'ok  ' if odd_ok else 'FAIL'} odd URLs and stored values still give a page"
               + "".join(f"\n       {e}" for e in odd))
 
+        hostile = hostile_names(dt, base)
+        hostile_ok = not hostile
+        print(f"{'ok  ' if hostile_ok else 'FAIL'} names, tags and details with markup show as text"
+              + "".join(f"\n       {e}" for e in hostile))
+
+        logic = [] if args.real else explore_logic(dt, base, data_dir)
+        logic_ok = not logic
+        if not args.real:
+            print(f"{'ok  ' if logic_ok else 'FAIL'} explore lists the right artists in the right order"
+                  + "".join(f"\n       {e}" for e in logic))
+
         if not args.real:
             dt.call("Page.navigate", url="about:blank")
             dt.pump(0.3)
@@ -593,7 +715,7 @@ def main():
     print(f"\n{len(results) - len(failed)} of {len(results)} screenshots passed"
           + (f"; baselines updated in {os.path.relpath(BASELINE, ROOT)}" if args.update else "")
           + f". Report: {os.path.relpath(os.path.join(OUTPUT, 'report.html'), ROOT)}")
-    if failed or not shard_ok or not escape_ok or not odd_ok:
+    if failed or not shard_ok or not escape_ok or not odd_ok or not logic_ok or not hostile_ok:
         sys.exit(1)
 
 

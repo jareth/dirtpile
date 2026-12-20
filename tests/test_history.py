@@ -52,6 +52,14 @@ class FileTest(unittest.TestCase):
             self.assertTrue(history.is_gone(history.load_history(raw, "moss-arcade")))
             self.assertTrue((Path(raw) / "history" / "moss-arcade.json").exists())
 
+    def test_gone_with_no_record_or_history(self):
+        """A 404 for an artist never saved: history is just the 404."""
+        with tempfile.TemporaryDirectory() as d:
+            history.record_gone(d, "never-saved", None)
+            h = history.load_history(d, "never-saved")
+        self.assertEqual([f.get("status") for f in h["fetches"]], [404])
+        self.assertTrue(history.is_gone(h))
+
     def test_missing_history_is_empty(self):
         with tempfile.TemporaryDirectory() as raw:
             self.assertEqual(history.load_history(raw, "x"), {"slug": "x", "fetches": []})

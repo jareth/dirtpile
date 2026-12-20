@@ -354,19 +354,27 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
 Two suites, both standard library only, both fully offline (fonts are self-hosted since
 20 Dec). Neither touches abc.net.au or the host: fetching, ssh and scp are replaced.
 
-- **Unit tests** (`py -m unittest discover -s tests -t .`, about 12s): `test_fetch.py`
-  (delay, robots.txt, back-off), `test_page_data.py` (both page formats),
-  `test_history.py`, `test_crawl.py` (queue state, every recrawl trigger, the episode
-  and artist loops with a fake fetcher), `test_build.py` (normalising, related artists,
-  the site files, deterministic builds, nothing private published), `test_deploy.py`
-  (dist/ layout, the publishing guard, upload order) and `test_serve.py`.
+- **Unit tests** (`py -m unittest discover -s tests -t .`, about 35s): `test_fetch.py`
+  (delay, robots.txt, back-off, Retry-After, retried network failures),
+  `test_page_data.py` (both page formats, malformed pages), `test_history.py`,
+  `test_crawl.py` (queue state, every recrawl trigger, every command with a fake fetcher,
+  Ctrl+C keeping progress, the lock, a corrupt state file, site failures vs. bugs),
+  `test_build.py` (normalising, related artists, the site files, deterministic builds,
+  links, an empty build), `test_deploy.py` (dist/ layout, the publishing and privacy
+  guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
+  `--dist`, the CSP) and `test_report.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with
   the start box open, explore, explore filtered, explore with no results, an artist, an
   artist with a very long name, a linked-only artist) at desktop (1280px) and mobile
   (390px) sizes, light and dark: 32 screenshots compared with approved baselines in
   `tests/render/baseline/`. Each screen is also checked for JS and console errors,
   failed requests, sideways scrolling and the right background for the mode, and
-  `shardOf` in app.js is checked against `shard_of` in build.py. Hostile URLs check
+  `shardOf`, `freshness` and the related-artist wording in app.js are checked against
+  build.py. The explore list is checked against a Python model of its rules
+  (`tests/site_logic.py`: place, style matching, any/all, inferred styles, the recent
+  filter, every sort) on about 25 filter URLs, plus Show more and the list coming back
+  after Back; an artist, linked-only artist and details with markup in every field must
+  show it as text. Hostile URLs check
   that values from the URL are escaped (review S1), and odd ones (`/artist/%E0`,
   `/artist/constructor`) and a corrupt stored trail must still give a page (C9). Uses Edge (part of
   Windows) or Chrome headless over the DevTools protocol (`TOPSOIL_BROWSER` for another).

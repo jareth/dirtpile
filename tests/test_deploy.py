@@ -320,6 +320,31 @@ class UploadTest(DeployCase):
             self.assertLess(idx(r"scp -r -q .*fonts user@host:public_html/site/$"), swap)
         self.assertTrue(all(c[0] in ("ssh", "scp") for c in cmds))
 
+    def test_leftover_part_folder_is_cleared_before_uploading(self):
+        """An interrupted upload leaves <version>.part: it goes before the new copy."""
+        cmds, version, _ = self.upload()
+        flat = [" ".join(c) for c in cmds]
+        clear = next(i for i, c in enumerate(flat) if c == f"ssh user@host rm -rf public_html/site/data/build/{version}.part")
+        copy = next(i for i, c in enumerate(flat) if c.startswith("scp -r -q") and c.endswith(f"{version}.part"))
+        self.assertLess(clear, copy)
+
+    def test_fonts_are_uploaded_and_made_readable(self):
+        cmds, _, names = self.upload()
+        flat = [" ".join(c) for c in cmds]
+        self.assertTrue(any(n.startswith("fonts/") for n in names), "the site has self-hosted fonts")
+        copy = next(i for i, c in enumerate(flat) if re.search(r"^scp -r -q .*fonts user@host:public_html/site/$", c))
+        self.assertEqual(flat[copy + 1], "ssh user@host chmod -R u=rwX,go=rX public_html/site/fonts")
+
+    def test_cleanup_only_removes_week_old_hashed_files(self):
+        """The cleanup runs find -delete on the host: it must never reach the live page,
+        .htaccess, data or files from this deploy."""
+        cmds, _, _ = self.upload()
+        find = next(" ".join(c) for c in cmds if "-delete" in " ".join(c)).split(" && ")[-1]
+        self.assertIn("-maxdepth 2 -type f", find)
+        self.assertIn("-mtime +7 -delete", find)
+        patterns = re.findall(r"-(?:name|path) '([^']+)'", find)
+        self.assertEqual(patterns, ["app.*.js", "style.*.css", "public_html/site/fonts/*.woff2"])
+
     def test_existing_data_folder_is_not_reuploaded(self):
         cmds, version, _ = self.upload(have=True)
         self.assertFalse(any(f"{version}.part" in " ".join(c) for c in cmds))

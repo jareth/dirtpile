@@ -94,6 +94,11 @@ def stamp():
 
 # --- State ------------------------------------------------------------------
 
+class StateFileError(Exception):
+    """data/state/crawl.json can't be read. Never replaced silently: the 404s and failures
+    in it can't be rebuilt from the raw files."""
+
+
 class CrawlLock:
     """Only one crawl command at a time (review C6). An OS lock on a byte of the lock
     file, so it can't go stale: the system drops it when the process ends, however it
@@ -155,7 +160,15 @@ class State:
     def __init__(self, raw, path):
         self.raw = Path(raw)
         self.path = Path(path)
-        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+        except (ValueError, UnicodeDecodeError) as e:  # JSONDecodeError is a ValueError
+            raise StateFileError(
+                f"Can't read the state file {self.path} ({e}). Move it aside, then run "
+                f"`py crawl.py rebuild` to queue every artist the raw files mention again; the "
+                f"404s and failures it recorded will be tried again.") from e
         self.queue = data.get("queue", {})
         self.missing = data.get("missing", {})
         self.failed = data.get("failed", {})
@@ -717,10 +730,13 @@ def main():
     ap.add_argument("--show", type=int, default=20, help="due: how many due artists to list")
     args = ap.parse_args()
 
-    if args.command == "status":  # reads only, so it runs beside a crawl
-        return cmd_status(State(args.raw, args.state), args)
-    with CrawlLock(Path(args.state).with_suffix(".lock")):
-        run_command(args)
+    try:
+        if args.command == "status":  # reads only, so it runs beside a crawl
+            return cmd_status(State(args.raw, args.state), args)
+        with CrawlLock(Path(args.state).with_suffix(".lock")):
+            run_command(args)
+    except StateFileError as e:
+        sys.exit(str(e))
 
 
 def run_command(args):
