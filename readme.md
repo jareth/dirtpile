@@ -620,9 +620,17 @@ needed).
 - **Caching (.htaccess):** hashed files and versioned data folders for a year;
   index.html and home.json checked every time; gzip for JSON, CSS and JS (core.json
   2.1 MB becomes about 550 KB); HTTPS redirect.
+- **Content-Security-Policy (.htaccess, added 20 Dec):** script only from the site
+  itself (no inline or eval'd script), styles from the site and Google Fonts, fonts from
+  the site and Google, the `data:` favicon, and inline `style=` attributes only (for the
+  card colour). No framing. serve.py sends the same header (read from `.htaccess`), so
+  local pages and the render tests run under the live policy, and any violation fails
+  a render test. Anything new the site loads (a CDN script, images from elsewhere) needs
+  the policy changed first.
 - **Not yet:** self-hosted fonts (Syne and DM Sans, both OFL: put the woff2 files and an
-  @font-face stylesheet in `site/fonts/` and drop the Google Fonts links; deploy.py
-  copies `site/fonts/`), analytics (none for now).
+  @font-face stylesheet in `site/fonts/` and drop the Google Fonts links, then drop
+  Google from the CSP; deploy.py copies `site/fonts/`), HSTS (add once HTTPS works on
+  the subdomain), analytics (none for now).
 - **Setup on the host (done by hand):** point the domain at the host and at the site
   folder, turn on SSL once it resolves, add an SSH key for deploys, and set up the
   contact address.

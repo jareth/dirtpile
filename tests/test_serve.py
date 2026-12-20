@@ -1,6 +1,10 @@
 """serve.py: the local server lays files out like the host, and never serves the raw crawl."""
+import http.server
 import os
+import tempfile
+import threading
 import unittest
+import urllib.request
 
 import serve
 
@@ -29,6 +33,30 @@ class TranslatePathTest(unittest.TestCase):
             inside = lambda folder: os.path.commonpath([local, folder]) == folder
             self.assertTrue(local.endswith("__missing__") or inside(os.path.join(serve.DATA, "build"))
                             or inside(serve.SITE), f"{url} -> {local}")
+
+
+class HeadersTest(unittest.TestCase):
+    def test_pages_and_data_get_the_host_csp(self):
+        server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), lambda *a, **k: serve.Handler(*a, directory=serve.SITE, **k))
+        server.log_message = lambda *a: None
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            for path in ("/", "/explore?style=pop", "/app.js"):
+                with urllib.request.urlopen(base + path) as r:
+                    self.assertEqual(r.headers["Content-Security-Policy"], serve.host_csp(), path)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_missing_csp_line_stops(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, ".htaccess")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('Header always set X-Content-Type-Options "nosniff"\n')
+            with self.assertRaises(SystemExit):
+                serve.host_csp(path)
 
 
 if __name__ == "__main__":

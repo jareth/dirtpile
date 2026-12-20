@@ -8,20 +8,35 @@
   anything else    site/index.html, so clean URLs (/explore?place=Brisbane, /artist/nuera)
                    work as they do on the host (.htaccess there)
 
-Nothing is cached, so edits show on reload. Listens on 127.0.0.1 only.
+Nothing is cached, so edits show on reload. Pages get the same Content-Security-Policy
+as the host (read from hosting/.htaccess). Listens on 127.0.0.1 only.
 """
 import http.server
 import os
 import posixpath
+import re
 import sys
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
+HTACCESS = os.path.join(ROOT, "hosting", ".htaccess")
+
+
+def host_csp(path=HTACCESS):
+    """The Content-Security-Policy the host sends (hosting/.htaccess), so pages served
+    here, and the render tests, run under the same policy as the live site."""
+    with open(path, encoding="utf-8") as f:
+        m = re.search(r'^\s*Header always set Content-Security-Policy "([^"]+)"', f.read(), re.M)
+    if not m:
+        sys.exit(f"No Content-Security-Policy line in {path}")
+    return m.group(1)
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    csp = host_csp()
+
     def translate_path(self, path):
         path = path.split("?", 1)[0].split("#", 1)[0]
         # Resolve %-escapes and ".." first, as the parent class does, so the check below
@@ -41,6 +56,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", self.csp)
         super().end_headers()
 
     def log_message(self, fmt, *args):

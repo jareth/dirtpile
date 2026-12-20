@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import deploy
+import serve
 from tests import fixtures as fx
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -189,6 +190,15 @@ class HostingTest(unittest.TestCase):
         ht = (ROOT / "hosting" / ".htaccess").read_text(encoding="utf-8")
         self.assertIn("RewriteCond %{REQUEST_URI} !^/data/", ht)
         self.assertIn("RewriteRule ^ index.html [L]", ht)
+
+    def test_csp_allows_no_inline_or_foreign_script(self):
+        """Review S2: script only from the site itself, so a missed escape can't run code."""
+        csp = dict((d.split()[0], d.split()[1:]) for d in serve.host_csp().split(";") if d.strip())
+        self.assertEqual(csp["default-src"], ["'none'"])
+        self.assertEqual(csp["script-src"], ["'self'"])
+        self.assertEqual(csp["frame-ancestors"], ["'none'"])
+        self.assertEqual(csp["base-uri"], ["'none'"])
+        self.assertNotIn("'unsafe-inline'", csp["style-src"])  # only style attributes get it
 
 
 if __name__ == "__main__":

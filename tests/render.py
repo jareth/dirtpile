@@ -83,9 +83,11 @@ SCREENS = {
 PAGE_SETUP = """
 sessionStorage.clear();
 addEventListener('DOMContentLoaded', () => {
-  const s = document.createElement('style');
-  s.textContent = '*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}';
-  document.head.appendChild(s);
+  // A constructed sheet, not a <style> element: the site's CSP (hosting/.htaccess, sent by
+  // serve.py) blocks inline <style>, and the tests run under that policy.
+  const s = new CSSStyleSheet();
+  s.replaceSync('*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
 });
 """
 
