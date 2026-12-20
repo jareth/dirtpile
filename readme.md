@@ -690,7 +690,8 @@ A review seen on the homepage counts towards freshness before the artist is refe
    tune it as the crawl grows: check related links on artists you know, weights in
    `build.py` (`REVIEW_WEIGHT`, the 0.6 and 0.4 multipliers), and whether inferred styles
    hold up.
-6. Phase 2: choose hosting, then build the explore website from the prototype.
+6. ~~Phase 2: choose hosting, then build the explore website from the prototype.~~
+   (live 21 Dec at https://topsoil.vanbone.com; see "Hosting").
    The site data is already split for static hosting (20 Dec, see "Site data files").
    Raw files are fine as they are: 205 MB of artists (24 KB each), 82 MB of episodes.
 

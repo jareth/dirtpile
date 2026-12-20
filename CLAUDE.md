@@ -8,9 +8,10 @@ changes.
 
 ## Current stage
 
-Phase 1 (raw capture, build step, the Topsoil site) is done. Phase 2, publishing the
-static site to topsoil.vanbone.com on shared hosting, is set up (readme, Hosting) but not yet
-live.
+Phase 1 (raw capture, build step, the Topsoil site) is done. Phase 2 is live: the static
+site is public at https://topsoil.vanbone.com on shared hosting (readme, Hosting), with every
+fix from the December code review deployed. Uploads change the public site, so only on
+the user's say-so.
 
 ## Layout
 
