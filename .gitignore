@@ -15,3 +15,6 @@ tests/render/output/
 
 # Test runner state (tests/run.py)
 tests/.last-pass.json
+
+# Visual Studio
+.vs/
