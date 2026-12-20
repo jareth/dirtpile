@@ -305,17 +305,23 @@ def upload(host, remote, version, names):
         print(f"uploading data/build/{version} (about 260 files)")
         run([ssh, host, f"rm -rf {data}/{version}.part"])
         run([scp, "-r", "-q", os.path.join(DIST, "data", "build", version), f"{host}:{data}/{version}.part"])
-        run([ssh, host, f"mv {data}/{version}.part {data}/{version}"])
+        # scp from Windows creates folders the web server can't read (403): folders 755,
+        # files 644, before the folder goes live.
+        run([ssh, host, f"chmod -R u=rwX,go=rX {data}/{version}.part && mv {data}/{version}.part {data}/{version}"])
     else:
         print(f"data/build/{version} is already on the host")
     top = [os.path.join(DIST, n) for n in (names["app.js"], names["style.css"], ".htaccess", "robots.txt")]
     run([scp, "-q"] + top + [f"{host}:{remote}/"])
     if os.path.isdir(os.path.join(DIST, "fonts")):
         run([scp, "-r", "-q", os.path.join(DIST, "fonts"), f"{host}:{remote}/"])
+        run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/fonts"])
     # home.json, then index.html: each copied beside the old one, then swapped in.
     run([scp, "-q", os.path.join(DIST, "data", "build", "home.json"), f"{host}:{data}/home.json.part"])
     run([scp, "-q", os.path.join(DIST, "index.html"), f"{host}:{remote}/index.html.part"])
     run([ssh, host, " && ".join([
+        # Also repairs folders from earlier deploys (an already uploaded data folder is
+        # skipped above): every page file readable, nothing writable by others.
+        f"chmod -R u=rwX,go=rX {remote}/data {remote}/index.html.part {data}/home.json.part",
         f"mv {data}/home.json.part {data}/home.json",
         f"mv {remote}/index.html.part {remote}/index.html",
         # Newest two data folders stay (a page open during a deploy keeps working).
