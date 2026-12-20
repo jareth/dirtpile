@@ -11,6 +11,7 @@ import unittest.mock
 from pathlib import Path
 
 import build
+import page_data
 from tests import fixtures as fx
 
 
@@ -208,6 +209,42 @@ class SiteFilesTest(BuildCase):
             fx.build_site_data(other)
             left = sorted(os.listdir(os.path.join(other, "data", "build")))
             self.assertEqual(left, ["20220101T000000", "20261201T120000", "home.json"])
+
+
+class HostileSlugTest(unittest.TestCase):
+    """Review S3: slugs from reviews, tracklists and the homepage that aren't valid never
+    reach the index or the site files."""
+
+    def test_invalid_slugs_are_left_out(self):
+        bad = ["../../etc", "a/b", "Evil", "x y"]
+        with tempfile.TemporaryDirectory() as d:
+            raw = Path(d) / "data" / "raw"
+            fx.write_raw(d)
+            rec = fx.artist("hostile-host", "Hostile Host", "Brisbane", "qld", ["indie"],
+                            tracks=[fx.track("t-h", "Song", 3)],
+                            reviews=[fx.review(f"r-h{i}", 2, "t-h", reviewer=(s, "Name")) for i, s in enumerate(bad)])
+            rec["pageProps"]["reviewsByUser"] = {"reviews": [{"id": f"rb{i}", "reviewedOn": fx.iso(2),
+                                                              "track": {"id": "x", "artist": {"slug": s}}}
+                                                             for i, s in enumerate(bad)]}
+            fx.write_json(raw / "artists" / "hostile-host.json", rec)
+            bad_profile = fx.artist("../evil", "Evil", "Brisbane", "qld", ["indie"])
+            fx.write_json(raw / "artists" / "evil.json", bad_profile)
+            ep = fx.episode()
+            ep["data"]["documentProps"]["tracklistPrepared"]["items"].append(
+                {"title": "x", "artist": "Evil", "unearthedUrl": "/triplejunearthed/artist/Evil"})
+            fx.write_json(raw / "episodes" / "tops" / "999.json", dict(ep, episodeId="999"))
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                index = build.build(now=fx.NOW)
+            finally:
+                os.chdir(cwd)
+        slugs = {a["slug"] for a in index["artists"]} | set(index["stubs"])
+        slugs |= {r["slug"] for a in index["artists"] for r in a["related"]}
+        self.assertIn("hostile-host", slugs)
+        for s in slugs:
+            self.assertTrue(page_data.is_slug(s), s)
+        self.assertNotIn("../evil", slugs)
 
 
 class MainTest(unittest.TestCase):

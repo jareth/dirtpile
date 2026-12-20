@@ -68,6 +68,23 @@ class StateTest(CrawlCase):
         self.assertEqual(self.state.enqueue({"new-a"}, "again"), 0)
         self.assertEqual(self.state.queue["new-a"]["via"], "test")
 
+    def test_invalid_slugs_never_become_paths(self):
+        """Review S3: a slug like ../state/crawl would write outside data/raw/artists."""
+        self.assertEqual(self.state.enqueue({"../state/crawl", "a/b", "Moss", "ok-slug", "-dash"}, "t"), 2)
+        self.assertEqual(set(self.state.queue), {"ok-slug", "-dash"})
+        for bad in ("../state/crawl", "a/b", "", None):
+            with self.assertRaises(ValueError):
+                self.state.artist_path(bad)
+        self.assertEqual(self.state.artist_path("-dash"), self.raw / "artists" / "-dash.json")
+
+    def test_invalid_slugs_in_the_state_file_are_dropped(self):
+        fx.write_json(self.state_path, {"queue": {"../x": {}, "good": {}},
+                                        "recrawl": {"a/b": {"reasons": [], "triggered": True}}})
+        with contextlib.redirect_stdout(io.StringIO()):
+            state = crawl.State(self.raw, self.state_path)
+        self.assertEqual(set(state.queue), {"good"})
+        self.assertEqual(state.recrawl, {})
+
     def test_save_and_reload(self):
         self.state.enqueue({"a"}, "t")
         self.assertEqual(self.state.record_failure("b", ValueError("x" * 1000)), 1)

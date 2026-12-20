@@ -58,6 +58,15 @@ class FileTest(unittest.TestCase):
             self.assertFalse(history.is_gone({"fetches": []}))
 
 
+class SlugTest(unittest.TestCase):
+    def test_history_path_rejects_invalid_slugs(self):
+        """Review S3: the slug is a file name under data/raw/history."""
+        for bad in ("../artists/x", "a/b", "", None):
+            with self.assertRaises(ValueError):
+                history.history_path("raw", bad)
+        self.assertEqual(history.history_path("raw", "-dash"), Path("raw") / "history" / "-dash.json")
+
+
 class KnownTest(unittest.TestCase):
     def test_combines_current_record_and_history(self):
         rec = record(tracks=[fx.track("t2", "Glass Hours!", 1)], reviews=[fx.review("r2", 1, "t2")],

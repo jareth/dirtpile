@@ -299,6 +299,11 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
 - `page_data.py`: pulls the embedded JSON out of a page in either Next.js format
   (`find_props(html, key)`), plus artist/episode extraction and `artist_slugs()` for
   finding linked artists.
+- **Slugs (validated since 20 Dec):** a slug is 1 to 100 of `a-z`, `0-9` and `-`, and
+  may start with a hyphen (`-moss-arcade`). Slugs become file names and URLs, so
+  `page_data.is_slug()` filters every slug read from page data. `crawl.py` and
+  `history.py` refuse to build a path from anything else, and `build.py` leaves invalid
+  ones out of the index. Invalid slugs in the state file are dropped on load.
 - `fetch.py`: the polite fetcher (robots.txt, 15s+ delay with jitter, back-off) and
   atomic JSON writes, shared by both scrapers.
 - `build.py`: the build step (offline, about 25s for 7,800 artists). Reads the raw

@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 from fetch import BASE, Fetcher, now_iso, user_agent, write_json
-from page_data import PageFormatError, clean_page_props, extract_artist, find_props
+from page_data import PageFormatError, clean_page_props, extract_artist, find_props, is_slug
 
 HOME_URL = f"{BASE}/triplejunearthed"
 ARTIST_URL = f"{BASE}/triplejunearthed/artist/{{slug}}"
@@ -65,7 +65,7 @@ def main():
     slugs = []
     for t in tracks:
         slug = (t.get("artist") or {}).get("slug")
-        if slug and slug not in slugs:
+        if is_slug(slug) and slug not in slugs:
             slugs.append(slug)
     print(f"{len(tracks)} tracks -> {len(slugs)} unique artists "
           f"(~{len(slugs) * (args.delay + 1.5) / 60:.0f} min at this delay)", flush=True)

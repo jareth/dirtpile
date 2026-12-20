@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 from fetch import now_iso, write_json
+from page_data import check_slug
 
 # Profile fields worth noting when they change between fetches.
 WATCHED_FIELDS = ["profileName", "region", "stateId", "genres", "tags", "soundsLike", "summary",
@@ -30,7 +31,7 @@ WATCHED_FIELDS = ["profileName", "region", "stateId", "genres", "tags", "soundsL
 
 
 def history_path(raw, slug):
-    return Path(raw) / "history" / f"{slug}.json"
+    return Path(raw) / "history" / f"{check_slug(slug)}.json"
 
 
 def load_history(raw, slug):

@@ -56,8 +56,9 @@ from pathlib import Path
 
 import history
 from fetch import BASE, Fetcher, now_iso, user_agent, write_json
-from page_data import (PageFormatError, artist_slugs, clean_page_props,
-                       extract_artist, extract_episode, find_props)
+from page_data import (ARTIST_URL_RE, PageFormatError, artist_slugs, check_slug,
+                       clean_page_props, extract_artist, extract_episode, find_props,
+                       is_slug)
 
 SITEMAP_URL = f"{BASE}/sitemaps/sitemap-triplejunearthed-0.xml.gz"
 HOME_URL = f"{BASE}/triplejunearthed"
@@ -111,6 +112,13 @@ class State:
         self.failed = data.get("failed", {})
         self.exhausted = data.get("exhausted", {})
         self.recrawl = data.get("recrawl", {})
+        # Slugs become file paths: drop any the state file has that aren't valid.
+        for name in ("queue", "recrawl"):
+            bad = [k for k in getattr(self, name) if not is_slug(k)]
+            for k in bad:
+                del getattr(self, name)[k]
+            if bad:
+                print(f"  dropped {len(bad)} invalid slugs from the state file's {name}: {bad[:5]}")
 
     def save(self):
         write_json(self.path, {"updatedAt": now_iso(), "queue": self.queue,
@@ -118,14 +126,14 @@ class State:
                                "failed": self.failed, "exhausted": self.exhausted})
 
     def artist_path(self, slug):
-        return self.raw / "artists" / f"{slug}.json"
+        return self.raw / "artists" / f"{check_slug(slug)}.json"
 
     def saved_artists(self):
         return {p.stem for p in (self.raw / "artists").glob("*.json")}
 
     def enqueue(self, slugs, via):
         added = 0
-        for slug in sorted(slugs):
+        for slug in sorted(s for s in slugs if is_slug(s)):
             if slug in self.queue or slug in self.missing or self.artist_path(slug).exists():
                 continue
             self.queue[slug] = {"found": now_iso(), "via": via}
@@ -422,7 +430,7 @@ def plan_recrawls(state, verbose=True):
         tl = doc.get("tracklistPrepared") or {}
         when = parse_time(tl.get("from") or (doc.get("datelinePrepared") or {}).get("publishedDate"))
         for item in tl.get("items") or []:
-            m = re.search(r"/triplejunearthed/artist/([a-z0-9][a-z0-9-]*)", item.get("unearthedUrl") or "")
+            m = ARTIST_URL_RE.search(item.get("unearthedUrl") or "")
             if not m or m.group(1) not in arts or not when:
                 continue
             title = history.norm_title(item.get("title"))

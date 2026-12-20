@@ -26,7 +26,11 @@ FLIGHT_PUSH_RE = re.compile(r"^\s*self\.__next_f\.push\((\[.*\])\)\s*;?\s*$", re
 DEPLOYMENT_RE = re.compile(r'<html[^>]*\bdata-dpl-id="([^"]+)"')
 ROW_ID_RE = re.compile(rb"([0-9a-f]+):")
 REF_RE = re.compile(r"^\$@?([0-9a-f]+)$")
-ARTIST_URL_RE = re.compile(r"/triplejunearthed/artist/([a-z0-9][a-z0-9-]*)")
+# Artist slugs as Unearthed uses them: lowercase letters, digits and hyphens, and some
+# start with a hyphen (-brycen9). Slugs become file names (data/raw/artists/<slug>.json)
+# and URLs, so anything else from page data is dropped (review S3).
+SLUG_RE = re.compile(r"[a-z0-9-]{1,100}")
+ARTIST_URL_RE = re.compile(r"/triplejunearthed/artist/([a-z0-9-]+)")
 
 # Site-wide config that appears on every page; not artist data, never stored.
 DROP_KEYS = {
@@ -34,6 +38,18 @@ DROP_KEYS = {
     "maintenanceBannerPrepared", "mastheadPrepared", "profilesProviderPrepared",
     "searchConfig", "ugcApiBaseUrl", "snowplowPrepared", "spamNoindexEnabled",
 }
+
+
+def is_slug(value):
+    """True for a string that is safe to use as an artist slug (see SLUG_RE)."""
+    return isinstance(value, str) and SLUG_RE.fullmatch(value) is not None
+
+
+def check_slug(value):
+    """Return value if it is a valid slug, else raise ValueError."""
+    if not is_slug(value):
+        raise ValueError(f"not a valid artist slug: {value!r}")
+    return value
 
 
 class PageFormatError(ValueError):
@@ -201,20 +217,21 @@ def extract_episode(html):
 
 def artist_slugs(obj):
     """Collect the Unearthed artist slugs an object refers to: {"artist": {"slug"}},
-    profiles and reviewers with userType "artist", and artist page URLs in strings."""
+    profiles and reviewers with userType "artist", and artist page URLs in strings.
+    Values that aren't valid slugs (is_slug) are left out."""
     found = set()
     stack = [obj]
     while stack:
         o = stack.pop()
         if isinstance(o, dict):
             artist = o.get("artist")
-            if isinstance(artist, dict) and isinstance(artist.get("slug"), str):
-                found.add(artist["slug"])
-            if o.get("userType") == "artist" and isinstance(o.get("slug"), str):
-                found.add(o["slug"])
+            if isinstance(artist, dict):
+                found.add(artist.get("slug"))
+            if o.get("userType") == "artist":
+                found.add(o.get("slug"))
             stack.extend(o.values())
         elif isinstance(o, list):
             stack.extend(o)
         elif isinstance(o, str) and "/triplejunearthed/artist/" in o:
             found.update(ARTIST_URL_RE.findall(o))
-    return {s for s in found if s}
+    return {s for s in found if is_slug(s)}

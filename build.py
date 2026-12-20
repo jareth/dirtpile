@@ -26,11 +26,11 @@ import shutil
 from datetime import datetime, timezone
 
 import history
+from page_data import ARTIST_URL_RE, is_slug
 
 RAW = os.path.join("data", "raw")
 OUT = os.path.join("data", "build")
 UNEARTHED = "https://www.abc.net.au/triplejunearthed/artist/"
-ARTIST_URL_RE = re.compile(r"/triplejunearthed/artist/([a-z0-9][a-z0-9-]*)")
 
 RELATED_PER_ARTIST = 24
 INFERRED_PER_ARTIST = 12
@@ -244,7 +244,7 @@ def load_artists():
             rec = json.load(f)
         pp = rec.get("pageProps") or {}
         p = pp.get("profile") or {}
-        if not p.get("slug"):
+        if not is_slug(p.get("slug")):
             continue
         h = history.load_history(RAW, p["slug"])
         if history.is_gone(h):
@@ -268,11 +268,11 @@ def load_homepage():
         for t in (ts.get("discoverTracks") or []) + (ts.get("popularTracks") or []) + \
                 ([totd] if isinstance(totd, dict) else []):
             slug = (t.get("artist") or {}).get("slug")
-            if slug and t.get("id"):
+            if is_slug(slug) and t.get("id"):
                 tracks[slug][t["id"]] = t
         for r in (snap.get("reviewsShowcase") or {}).get("reviews") or []:
             slug = ((r.get("track") or {}).get("artist") or {}).get("slug")
-            if slug and r.get("id"):
+            if is_slug(slug) and r.get("id"):
                 reviews[slug][r["id"]] = r
     return tracks, reviews
 
@@ -293,7 +293,7 @@ def load_airplay():
         when = parse_date(tl.get("from") or (doc.get("datelinePrepared") or {}).get("publishedDate"))
         for item in tl.get("items") or []:
             m = ARTIST_URL_RE.search(item.get("unearthedUrl") or "")
-            if not m:
+            if not m or not is_slug(m.group(1)):
                 continue
             plays[m.group(1)].append((when, item.get("title")))
             names.setdefault(m.group(1), item.get("artist"))
@@ -389,26 +389,26 @@ def build(now=None):
     for slug, pp in artists.items():
         for r in (pp.get("reviewsOnArtist") or {}).get("reviews") or []:
             rv = r.get("reviewer") or {}
-            if rv.get("userType") == "artist" and rv.get("slug") and rv["slug"] != slug:
+            if rv.get("userType") == "artist" and is_slug(rv.get("slug")) and rv["slug"] != slug:
                 review_links[rv["slug"]].add(slug)
                 stub_names.setdefault(rv["slug"], (rv.get("profileName") or "").strip())
         for r in (pp.get("reviewsByUser") or {}).get("reviews") or []:
             a = ((r.get("track") or {}).get("artist") or {})
-            if a.get("slug") and a["slug"] != slug:
+            if is_slug(a.get("slug")) and a["slug"] != slug:
                 review_links[slug].add(a["slug"])
                 stub_names.setdefault(a["slug"], (a.get("profileName") or "").strip())
         # Reviews that have since dropped off either page (history) still link the artists.
         for f in histories[slug].get("fetches") or []:
             for r in f.get("droppedReviews") or []:
-                if r.get("reviewer") and r["reviewer"] != slug:
+                if is_slug(r.get("reviewer")) and r["reviewer"] != slug:
                     review_links[r["reviewer"]].add(slug)
             for r in f.get("droppedReviewsByUser") or []:
-                if r.get("artist") and r["artist"] != slug:
+                if is_slug(r.get("artist")) and r["artist"] != slug:
                     review_links[slug].add(r["artist"])
     for slug, rs in home_reviews.items():
         for r in rs.values():
             rv = r.get("reviewer") or {}
-            if rv.get("userType") == "artist" and rv.get("slug") and rv["slug"] != slug:
+            if rv.get("userType") == "artist" and is_slug(rv.get("slug")) and rv["slug"] != slug:
                 review_links[rv["slug"]].add(slug)
                 stub_names.setdefault(rv["slug"], (rv.get("profileName") or "").strip())
 
