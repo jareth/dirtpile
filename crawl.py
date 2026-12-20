@@ -58,7 +58,8 @@ import time
 from pathlib import Path
 
 import history
-from fetch import BASE, Fetcher, FetchError, RobotsDisallowed, now_iso, user_agent, write_json
+from fetch import (BASE, Fetcher, FetchError, RawFileError, RobotsDisallowed, iter_json, now_iso,
+                   read_json, user_agent, write_json)
 from page_data import (ARTIST_URL_RE, PageFormatError, artist_slugs, check_slug,
                        clean_page_props, extract_artist, extract_episode, find_props,
                        is_slug)
@@ -334,7 +335,12 @@ def pending_episodes(state, args):
     sm = latest(state.raw / "sitemap")
     if sm is None:
         sys.exit("No sitemap saved yet. Run: py crawl.py sitemap")
-    episodes = json.loads(sm.read_text(encoding="utf-8"))["episodes"]
+    try:
+        episodes = read_json(sm).get("episodes")
+    except RawFileError as e:
+        episodes = e
+    if not isinstance(episodes, list):
+        sys.exit(f"Can't read the episode list in {sm}. Move it aside and run: py crawl.py sitemap")
     wanted = show_filter(args.shows)
     todo = [e for e in episodes
             if wanted(e)
@@ -411,11 +417,7 @@ def parse_time(s):
 
 
 def iter_raw(folder):
-    for p in sorted(Path(folder).rglob("*.json")):
-        try:
-            yield p, json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
-            print(f"  skipping unreadable {p}: {e}")
+    return iter_json(sorted(Path(folder).rglob("*.json")))
 
 
 def artist_summaries(state):
@@ -423,7 +425,7 @@ def artist_summaries(state):
     newest activity, and whether the artist is gone (404 on the last fetch)."""
     out = {}
     for p, rec in iter_raw(state.raw / "artists"):
-        h = history.load_history(state.raw, p.stem)
+        h = history.read_history(state.raw, p.stem)
         k = history.known(rec, h)
         pp = rec.get("pageProps") or {}
         dates = [parse_time(t.get("uploadedOn")) for t in history.shown_tracks(rec)]
@@ -605,7 +607,17 @@ def cmd_artists(state, fetcher, args):
         url = ARTIST_URL.format(slug=slug)
         why = ",".join(state.recrawl[slug]["reasons"]) if kind == "recrawl" else "new"
         label = f"[{batch.done + 1}] {slug} ({why})"
-        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        try:
+            old = read_json(path) if path.exists() else None
+            history.load_history(state.raw, slug)  # so the write after fetching can't fail
+        except RawFileError as e:
+            # Fetching would replace raw data that can't be rebuilt: left for a person to
+            # look at. Not the site's failure, so the run carries on (review C7).
+            n = state.record_failure(slug, e)
+            state.save()
+            print(f"{label}: skipped ({n}x), a saved file can't be read: {e}. "
+                  f"Move it aside to fetch this artist again.", flush=True)
+            continue
         try:
             html = fetcher.get(url)
             if html is None:

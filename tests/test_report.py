@@ -31,5 +31,20 @@ class ReportTest(unittest.TestCase):
             self.assertNotIn(secret, text)
 
 
+class CorruptRawTest(unittest.TestCase):
+    def test_bad_artist_file_is_skipped(self):
+        """Review C7."""
+        with tempfile.TemporaryDirectory() as d:
+            fx.write_raw(d, extra=False)
+            raw = Path(d) / "data" / "raw"
+            (raw / "artists" / "moss-arcade.json").write_text("{cut", encoding="utf-8")
+            out = Path(d) / "report.md"
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                report.main(["--raw", str(raw), "--out", str(out)])
+            self.assertTrue(out.exists())
+        self.assertIn("skipping unreadable", printed.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

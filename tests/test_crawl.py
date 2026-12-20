@@ -551,6 +551,53 @@ class MainTest(CrawlCase):
         self.assertIn("at least 15", str(e.exception))
 
 
+class CorruptRawTest(CrawlCase):
+    """Review C7: unreadable saved files are reported, never a traceback, and the
+    crawler never fetches over raw data it can't read (it can't be rebuilt)."""
+
+    def setUp(self):
+        super().setUp()
+        self.save_artist("fine-act", 400)
+        self.save_artist("broken-act", 400)
+        self.save_artist("broken-history", 400)
+        (self.raw / "artists" / "broken-act.json").write_text('{"pageProps": {', encoding="utf-8")
+        self.save("history/broken-history.json", {})
+        (self.raw / "history" / "broken-history.json").write_bytes(b"\xff\xfe")
+        self.before = {p.name: p.read_bytes() for p in self.raw.rglob("broken-*.json")}
+
+    def test_planning_and_rebuild_skip_them(self):
+        with quiet():
+            crawl.plan_recrawls(self.state)
+            crawl.cmd_rebuild(self.state, Namespace())
+        self.assertIn("fine-act", self.state.recrawl)
+        self.assertIn("broken-history", self.state.recrawl)  # planned on its record alone
+
+    def test_artists_are_set_aside_without_fetching(self):
+        self.state.recrawl = {s: {"since": "1", "reasons": ["age"], "triggered": True}
+                              for s in ("broken-act", "broken-history", "fine-act")}
+        page = lambda slug: next_data_page({"profile": {"slug": slug, "tracks": []}})
+        f = FakeFetcher({crawl.ARTIST_URL.format(slug=s): page(s) for s in self.state.recrawl})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            crawl.cmd_artists(self.state, f, Namespace(recrawl="only", limit=None, max_hours=None))
+        self.assertEqual(f.urls, [crawl.ARTIST_URL.format(slug="fine-act")])
+        self.assertEqual({p.name: p.read_bytes() for p in self.raw.rglob("broken-*.json")}, self.before)
+        # The unreadable record isn't planned at all (planning reports it); the unreadable
+        # history is planned on the record alone, then set aside before fetching.
+        self.assertIn("skipping unreadable", out.getvalue())
+        self.assertIn("broken-act.json", out.getvalue())
+        self.assertEqual(set(self.state.failed), {"broken-history"})
+        self.assertEqual(out.getvalue().count("Move it aside"), 1)
+
+    def test_unreadable_sitemap_stops_with_what_to_do(self):
+        for body in (b"{cut", b'{"episodes": "no"}'):
+            self.save("sitemap/20261201T000000Z.json", {})
+            (self.raw / "sitemap" / "20261201T000000Z.json").write_bytes(body)
+            with self.assertRaises(SystemExit) as e:
+                crawl.pending_episodes(self.state, Namespace(shows="all"))
+            self.assertIn("py crawl.py sitemap", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
 

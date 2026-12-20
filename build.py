@@ -28,6 +28,7 @@ import urllib.parse
 from datetime import datetime, timezone
 
 import history
+from fetch import iter_json
 from page_data import ARTIST_URL_RE, is_slug
 
 # From the project folder, not the current one: run from elsewhere, relative paths found
@@ -267,14 +268,12 @@ def load_artists():
     """slug -> pageProps, and slug -> fetch history. Artists whose page has gone (404 on
     the last fetch) are left out."""
     artists, histories, gone = {}, {}, set()
-    for path in glob.glob(os.path.join(RAW, "artists", "*.json")):
-        with open(path, encoding="utf-8") as f:
-            rec = json.load(f)
+    for path, rec in iter_json(sorted(glob.glob(os.path.join(RAW, "artists", "*.json")))):
         pp = rec.get("pageProps") or {}
         p = pp.get("profile") or {}
         if not is_slug(p.get("slug")):
             continue
-        h = history.load_history(RAW, p["slug"])
+        h = history.read_history(RAW, p["slug"])
         if history.is_gone(h):
             gone.add(p["slug"])
             continue
@@ -288,9 +287,7 @@ def load_homepage():
     {id: review}. These keep freshness current between artist fetches."""
     tracks = collections.defaultdict(dict)
     reviews = collections.defaultdict(dict)
-    for path in sorted(glob.glob(os.path.join(RAW, "homepage", "*.json"))):
-        with open(path, encoding="utf-8") as f:
-            snap = json.load(f)
+    for path, snap in iter_json(sorted(glob.glob(os.path.join(RAW, "homepage", "*.json")))):
         ts = snap.get("tracksShowcase") or {}
         totd = ts.get("trackOfTheDay")
         for t in (ts.get("discoverTracks") or []) + (ts.get("popularTracks") or []) + \
@@ -310,9 +307,7 @@ def load_airplay():
     plays = collections.defaultdict(list)  # slug -> [(date, title)]
     names = {}
     seen = set()
-    for path in glob.glob(os.path.join(RAW, "episodes", "*", "*.json")):
-        with open(path, encoding="utf-8") as f:
-            rec = json.load(f)
+    for path, rec in iter_json(sorted(glob.glob(os.path.join(RAW, "episodes", "*", "*.json")))):
         if rec.get("episodeId") in seen:
             continue
         seen.add(rec.get("episodeId"))

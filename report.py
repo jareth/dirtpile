@@ -9,6 +9,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from fetch import iter_json
+
 
 def filled(v):
     if v is None:
@@ -58,8 +60,7 @@ def main(argv=None):
     tag_examples, fav_examples, loving_examples = [], [], []
     social = Counter()
 
-    for f in files:
-        rec = json.loads(f.read_text(encoding="utf-8"))
+    for f, rec in iter_json(files):
         pp = rec.get("pageProps", {})
         p = pp.get("profile") or {}
 

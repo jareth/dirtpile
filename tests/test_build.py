@@ -327,5 +327,30 @@ class EmptyBuildTest(unittest.TestCase):
             self.assertEqual(home.read_bytes(), before)
 
 
+class CorruptRawTest(unittest.TestCase):
+    """Review C7: one bad raw file is reported and left out; the build still runs."""
+
+    def test_bad_files_are_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            fx.write_raw(d)
+            raw = Path(d) / "data" / "raw"
+            (raw / "artists" / "moss-arcade.json").write_bytes(b'{"pageProps": {"profile": {"slug": "moss')
+            (raw / "artists" / "a-list.json").write_text("[1, 2]", encoding="utf-8")
+            (raw / "homepage" / "20261202T060000Z.json").write_bytes(b"\xff\xfe")
+            (raw / "episodes" / "tops" / "999.json").write_text("", encoding="utf-8")
+            (raw / "history" / "tidal-hum.json").write_text("{cut", encoding="utf-8")
+            out = io.StringIO()
+            with fx.data_root(d), contextlib.redirect_stdout(out):
+                index = build.build(now=fx.NOW)
+        docs = {a["slug"] for a in index["artists"]}
+        self.assertNotIn("moss-arcade", docs)
+        self.assertIn("tidal-hum", docs)  # its history is unreadable, its record isn't
+        self.assertEqual(index["counts"]["artists"], 64)
+        self.assertEqual(index["counts"]["episodes"], 1)
+        text = out.getvalue()
+        self.assertEqual(text.count("skipping unreadable"), 4)
+        self.assertIn("ignoring unreadable history", text)
+
+
 if __name__ == "__main__":
     unittest.main()

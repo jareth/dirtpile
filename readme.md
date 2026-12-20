@@ -26,6 +26,11 @@ scraper  ->  raw JSON (source of truth)  ->  build step  ->  search index  ->  w
 
 - **Raw JSON is the source of truth.** No relational database. One file per artist, saved
   exactly as the site provides it.
+- **Unreadable raw files (decided 20 Dec, review C7):** every script reads saved JSON
+  through `fetch.read_json`. The build, the report and recrawl planning report a bad
+  file and carry on without it. The crawler never fetches over a record or history it
+  can't read, since fetching would replace raw data that can't be rebuilt: it notes the
+  artist as failing (see `status`) until the file is moved aside.
 - **The search index is disposable.** It can be rebuilt from the raw files at any time, so
   changing fields, ranking or filters never needs a re-crawl. This also keeps the search
   engine choice open.
@@ -358,9 +363,9 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   (delay, robots.txt, back-off, Retry-After, retried network failures),
   `test_page_data.py` (both page formats, malformed pages), `test_history.py`,
   `test_crawl.py` (queue state, every recrawl trigger, every command with a fake fetcher,
-  Ctrl+C keeping progress, the lock, a corrupt state file, site failures vs. bugs),
-  `test_build.py` (normalising, related artists, the site files, deterministic builds,
-  links, an empty build), `test_deploy.py` (dist/ layout, the publishing and privacy
+  Ctrl+C keeping progress, the lock, a corrupt state file, unreadable raw files, site
+  failures vs. bugs), `test_build.py` (normalising, related artists, the site files,
+  deterministic builds, links, an empty build, unreadable raw files), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
   `--dist`, the CSP) and `test_report.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with

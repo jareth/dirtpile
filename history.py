@@ -16,11 +16,10 @@ An entry:
                      trackId, artist (the reviewed artist's slug)
 No review text, ratings or fans' names are kept here.
 """
-import json
 import re
 from pathlib import Path
 
-from fetch import now_iso, write_json
+from fetch import RawFileError, now_iso, read_json, write_json
 from page_data import check_slug
 
 # Profile fields worth noting when they change between fetches.
@@ -35,10 +34,21 @@ def history_path(raw, slug):
 
 
 def load_history(raw, slug):
+    """The artist's history; RawFileError if the file is there but can't be read, so a
+    write never replaces history that can't be rebuilt."""
     p = history_path(raw, slug)
     if p.exists():
-        return json.loads(p.read_text(encoding="utf-8"))
+        return read_json(p)
     return {"slug": slug, "fetches": []}
+
+
+def read_history(raw, slug):
+    """For reading only: an unreadable history is reported and treated as empty."""
+    try:
+        return load_history(raw, slug)
+    except RawFileError as e:
+        print(f"  ignoring unreadable history {e}", flush=True)
+        return {"slug": slug, "fetches": []}
 
 
 def norm_title(t):

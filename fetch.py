@@ -74,6 +74,31 @@ def write_json(path, obj):
     tmp.replace(path)
 
 
+class RawFileError(Exception):
+    """A saved JSON file can't be read: cut short, not UTF-8, not JSON, or not an object."""
+
+
+def read_json(path):
+    """A saved JSON object (raw record, history, snapshot), or RawFileError."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
+        raise RawFileError(f"{path}: {e}") from e
+    if not isinstance(data, dict):
+        raise RawFileError(f"{path}: not a JSON object")
+    return data
+
+
+def iter_json(paths):
+    """(path, data) for each file that reads; the others are reported and skipped, so
+    one bad file never stops a build or a scan (review C7)."""
+    for p in paths:
+        try:
+            yield p, read_json(p)
+        except RawFileError as e:
+            print(f"  skipping unreadable {e}", flush=True)
+
+
 class Fetcher:
     def __init__(self, delay, user_agent):
         if delay < MIN_DELAY:

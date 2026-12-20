@@ -198,6 +198,34 @@ class FetcherTest(unittest.TestCase):
         sleep.assert_called_once_with(15.0)  # 20s gap, 5s already passed
 
 
+class ReadJsonTest(unittest.TestCase):
+    """Review C7: one shared reader for saved files."""
+    BAD = (b'{"cut short', b"\xff\xfe\x00\x01", b"not json", b"[1, 2]", b"")
+
+    def test_bad_files_raise_one_error_naming_the_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i, body in enumerate(self.BAD):
+                p = Path(d) / f"{i}.json"
+                p.write_bytes(body)
+                with self.assertRaises(fetch.RawFileError) as e:
+                    fetch.read_json(p)
+                self.assertIn(str(p), str(e.exception))
+            with self.assertRaises(fetch.RawFileError):
+                fetch.read_json(Path(d) / "missing.json")
+
+    def test_iter_json_reports_and_skips_bad_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for i, body in enumerate((b'{"a": 1}',) + self.BAD + (b'{"b": 2}',)):
+                paths.append(Path(d) / f"{i}.json")
+                paths[-1].write_bytes(body)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                got = list(fetch.iter_json(paths))
+        self.assertEqual([data for _, data in got], [{"a": 1}, {"b": 2}])
+        self.assertEqual(out.getvalue().count("skipping unreadable"), len(self.BAD))
+
+
 if __name__ == "__main__":
     unittest.main()
 
