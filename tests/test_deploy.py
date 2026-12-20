@@ -478,6 +478,14 @@ class HostingTest(unittest.TestCase):
         self.assertEqual(csp["base-uri"], ["'none'"])
         self.assertNotIn("'unsafe-inline'", csp["style-src"])  # only style attributes get it
 
+    def test_hsts_covers_this_host_for_a_year(self):
+        """Review S2: HSTS once the certificate was on, for this host only (no preload)."""
+        ht = (ROOT / "hosting" / ".htaccess").read_text(encoding="utf-8")
+        m = re.search(r'^\s*Header always set Strict-Transport-Security "([^"]+)"', ht, re.M)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), "max-age=31536000")
+        self.assertIn("RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]", ht)
+
     def test_csp_allows_no_other_hosts(self):
         """Fonts are self-hosted: the page loads nothing from Google or anywhere else."""
         csp = serve.host_csp()

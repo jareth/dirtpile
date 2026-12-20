@@ -751,8 +751,13 @@ needed).
   20 Dec) covers 11 artist names with macrons or carons (ā, ū, Ž...) and a
   few tags and bios; browsers fetch it only on pages showing such a character. Greek,
   CJK, symbols and emoji still fall back to the system font, as they did with Google.
-- **Not yet:** HSTS (add once HTTPS works on
-  the subdomain), analytics (none for now).
+- **HSTS (.htaccess, added 21 Dec, once the certificate was on):** browsers that have
+  visited use HTTPS only, for a year. This host only: no `includeSubDomains` or `preload`
+  (preload would reach vanbone.com's other names and is hard to undo). serve.py doesn't
+  send it (local pages are plain HTTP). The certificate is Let's Encrypt, from the
+  host (90 days, renewed by the host; covers topsoil and www.topsoil). If it lapses,
+  visitors can't click past the warning, so that renewal matters.
+- **Not yet:** analytics (none for now).
 - **Setup on the host (done by hand):** point the domain at the host and at the site
   folder, turn on SSL once it resolves, add an SSH key for deploys, and set up the
   contact address.
