@@ -37,8 +37,9 @@ def top(counter, n=25):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--raw", default="data/raw")
-    ap.add_argument("--out", default="data/report.md")
+    root = Path(__file__).resolve().parent  # the project folder, wherever it's run from
+    ap.add_argument("--raw", default=str(root / "data" / "raw"))
+    ap.add_argument("--out", default=str(root / "data" / "report.md"))
     args = ap.parse_args(argv)
 
     files = sorted((Path(args.raw) / "artists").glob("*.json"))

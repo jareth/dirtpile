@@ -32,7 +32,8 @@ def main():
     ap.add_argument("--pages", type=int, default=None,
                     help="UI pages of 20 tracks to sample (default: all tracks on the homepage)")
     ap.add_argument("--delay", type=float, default=15.0, help="minimum seconds between requests (default 15)")
-    ap.add_argument("--out", default="data/raw", help="output folder (default data/raw)")
+    ap.add_argument("--out", default=str(Path(__file__).resolve().parent / "data" / "raw"),
+                    help="output folder (default data/raw)")
     ap.add_argument("--contact", default="", help="contact URL or email to include in the User-Agent")
     ap.add_argument("--force", action="store_true", help="re-fetch artists that already have a file")
     args = ap.parse_args()

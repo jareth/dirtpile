@@ -198,6 +198,17 @@ def write_raw(root, extra=True):
     return [a["pageProps"]["profile"]["slug"] for a in arts]
 
 
+def data_root(root):
+    """Point build.py at root/data/raw and root/data/build (a context manager)."""
+    import contextlib
+    from unittest import mock
+    import build
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(build, "RAW", str(Path(root) / "data" / "raw")))
+    stack.enter_context(mock.patch.object(build, "OUT", str(Path(root) / "data" / "build")))
+    return stack
+
+
 def build_site_data(root):
     """Write the raw dataset and run build.py on it, in root. Returns the index."""
     import contextlib
@@ -205,13 +216,9 @@ def build_site_data(root):
     import os
     import build
     write_raw(root)
-    cwd = os.getcwd()
-    os.chdir(root)
-    try:
+    with data_root(root):
         index = build.build(now=NOW)
         os.makedirs(build.OUT, exist_ok=True)
         with contextlib.redirect_stdout(io.StringIO()):
             build.write_site(index)
-    finally:
-        os.chdir(cwd)
     return index

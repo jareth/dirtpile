@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 import unittest.mock
@@ -233,12 +234,8 @@ class HostileSlugTest(unittest.TestCase):
             ep["data"]["documentProps"]["tracklistPrepared"]["items"].append(
                 {"title": "x", "artist": "Evil", "unearthedUrl": "/triplejunearthed/artist/Evil"})
             fx.write_json(raw / "episodes" / "tops" / "999.json", dict(ep, episodeId="999"))
-            cwd = os.getcwd()
-            os.chdir(d)
-            try:
+            with fx.data_root(d):
                 index = build.build(now=fx.NOW)
-            finally:
-                os.chdir(cwd)
         slugs = {a["slug"] for a in index["artists"]} | set(index["stubs"])
         slugs |= {r["slug"] for a in index["artists"] for r in a["related"]}
         self.assertIn("hostile-host", slugs)
@@ -280,12 +277,8 @@ class WebLinkTest(unittest.TestCase):
                             links={"Website": "javascript:alert(1)", "Instagram": "https:/instagram.com/lh",
                                    "Youtube": "https://y.com/a  https://y.com/b", "Bandcamp": "https://lh.bandcamp.com"})
             fx.write_json(raw / "artists" / "link-host.json", rec)
-            cwd = os.getcwd()
-            os.chdir(d)
-            try:
+            with fx.data_root(d):
                 index = build.build(now=fx.NOW)
-            finally:
-                os.chdir(cwd)
         links = next(a for a in index["artists"] if a["slug"] == "link-host")["links"]
         self.assertEqual(links, {"instagram": "https://instagram.com/lh", "bandcamp": "https://lh.bandcamp.com"})
 
@@ -294,17 +287,44 @@ class MainTest(unittest.TestCase):
     def test_show_prints_reasons_in_words(self):
         with tempfile.TemporaryDirectory() as root:
             fx.write_raw(root)
-            cwd = os.getcwd()
-            os.chdir(root)
             out = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(out), unittest.mock.patch("sys.argv", ["build.py", "--show", "tidal-hum"]):
-                    build.main()
-            finally:
-                os.chdir(cwd)
+            with fx.data_root(root), contextlib.redirect_stdout(out), \
+                    unittest.mock.patch("sys.argv", ["build.py", "--show", "tidal-hum"]):
+                build.main()
             doc = json.loads(out.getvalue())
             self.assertIn("Tidal Hum reviewed Moss Arcade", doc["related"][0]["reasons"])
             self.assertFalse(os.path.exists(os.path.join(root, "data", "build")))  # --show writes nothing
+
+
+class EmptyBuildTest(unittest.TestCase):
+    """Review K5: a run that finds no artists never writes (or replaces) a build."""
+
+    def test_paths_come_from_the_project_folder(self):
+        here = Path(build.__file__).resolve().parent
+        self.assertEqual(Path(build.RAW), here / "data" / "raw")
+        self.assertEqual(Path(build.OUT), here / "data" / "build")
+
+    def test_write_site_refuses_an_empty_index(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "data" / "raw").mkdir(parents=True)
+            with fx.data_root(d):
+                index = build.build(now=fx.NOW)
+                self.assertEqual(index["artists"], [])
+                with self.assertRaises(build.EmptyBuild):
+                    build.write_site(index)
+            self.assertFalse((Path(d) / "data" / "build").exists())
+
+    def test_main_keeps_the_last_good_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            fx.build_site_data(d)
+            home = Path(d) / "data" / "build" / "home.json"
+            before = home.read_bytes()
+            shutil.rmtree(Path(d) / "data" / "raw" / "artists")
+            with fx.data_root(d), unittest.mock.patch("sys.argv", ["build.py"]), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+                build.main()
+            self.assertIn("No artists", str(e.exception))
+            self.assertEqual(home.read_bytes(), before)
 
 
 if __name__ == "__main__":

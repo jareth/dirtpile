@@ -79,6 +79,8 @@ def check_data(version):
         core = json.load(f)
     if set(core["fields"]) - CORE_FIELDS:
         problems.append(f"core.json: {sorted(set(core['fields']) - CORE_FIELDS)}")
+    if not core.get("rows") or not home.get("names"):
+        sys.exit(f"Not deploying: the build in {BUILD} has no artists (review K5).")
     details = os.path.join(BUILD, version, "details")
     extra = set()
     for name in os.listdir(details):

@@ -23,14 +23,18 @@ import math
 import os
 import re
 import shutil
+import sys
 import urllib.parse
 from datetime import datetime, timezone
 
 import history
 from page_data import ARTIST_URL_RE, is_slug
 
-RAW = os.path.join("data", "raw")
-OUT = os.path.join("data", "build")
+# From the project folder, not the current one: run from elsewhere, relative paths found
+# no artists and wrote an empty build that deploy.py would have published (review K5).
+ROOT = os.path.dirname(os.path.abspath(__file__))
+RAW = os.path.join(ROOT, "data", "raw")
+OUT = os.path.join(ROOT, "data", "build")
 UNEARTHED = "https://www.abc.net.au/triplejunearthed/artist/"
 
 RELATED_PER_ARTIST = 24
@@ -635,6 +639,10 @@ def freshness(d, now):
     return upload + reviews + airplay
 
 
+class EmptyBuild(Exception):
+    """The raw files gave no artists: nothing is written, so the last good build stays."""
+
+
 def write_site(index):
     """Write the files the site loads, into a new folder per build:
 
@@ -647,7 +655,10 @@ def write_site(index):
 
     home.json is written last, so a page never mixes files from two builds. Related
     artists point at core rows by position ([row, score x 100, reasons]); an artist
-    with no saved page (linked-only) is given by slug instead."""
+    with no saved page (linked-only) is given by slug instead. Refuses an index with no
+    artists (EmptyBuild), so a bad run never replaces the last good build."""
+    if not index.get("artists"):
+        raise EmptyBuild(f"No artists in the index (raw folder {RAW}): not writing a build.")
     version = index["builtAt"].replace("-", "").replace(":", "")[:15]  # 20261220T101500
     folder = os.path.join(OUT, version)
     os.makedirs(os.path.join(folder, "details"), exist_ok=True)
@@ -702,6 +713,8 @@ def main():
     ap.add_argument("--show", metavar="SLUG", help="print one artist's document")
     args = ap.parse_args()
     index = build()
+    if not index["artists"] and not args.show:
+        sys.exit(f"No artists in {RAW}: not writing a build (the last one in {OUT} is kept).")
     if args.show:
         doc = next((d for d in index["artists"] if d["slug"] == args.show), None)
         if doc:

@@ -60,6 +60,7 @@ from page_data import (ARTIST_URL_RE, PageFormatError, artist_slugs, check_slug,
                        clean_page_props, extract_artist, extract_episode, find_props,
                        is_slug)
 
+ROOT = Path(__file__).resolve().parent  # data paths default to the project folder (review K5)
 SITEMAP_URL = f"{BASE}/sitemaps/sitemap-triplejunearthed-0.xml.gz"
 HOME_URL = f"{BASE}/triplejunearthed"
 ARTIST_URL = f"{BASE}/triplejunearthed/artist/{{slug}}"
@@ -645,8 +646,9 @@ def cmd_status(state, args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["status", "rebuild", "due", "sitemap", "homepage", "episodes", "artists"])
-    ap.add_argument("--raw", default="data/raw", help="raw data folder (default data/raw)")
-    ap.add_argument("--state", default="data/state/crawl.json", help="state file")
+    ap.add_argument("--raw", default=str(ROOT / "data" / "raw"), help="raw data folder (default data/raw)")
+    ap.add_argument("--state", default=str(ROOT / "data" / "state" / "crawl.json"),
+                    help="state file (default data/state/crawl.json)")
     ap.add_argument("--delay", type=float, default=15.0, help="minimum seconds between requests (min 15)")
     ap.add_argument("--contact", default="", help="contact URL or email for the User-Agent")
     ap.add_argument("--limit", type=int, default=None, help="stop after this many requests")

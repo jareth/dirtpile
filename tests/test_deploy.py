@@ -162,6 +162,13 @@ class PublishGuardTest(DeployCase):
         with self.assertRaises(SystemExit):
             deploy.check_data(self.version)
 
+    def test_empty_build_stops(self):
+        """Review K5: a build with no artists is never published."""
+        self.edit(f"{self.version}/core.json", lambda o: o.__setitem__("rows", []))
+        with self.assertRaises(SystemExit) as e:
+            deploy.check_data(self.version)
+        self.assertIn("no artists", str(e.exception))
+
     def test_extra_home_field_stops(self):
         self.edit("home.json", lambda o: o.__setitem__("reviews", []))
         with self.assertRaises(SystemExit):

@@ -524,6 +524,11 @@ py build.py                               # then: py serve.py, and open http://1
 py deploy.py --upload --host user@host    # publish (see Hosting)
 ```
 
+The scripts find `data/` from their own folder, so they work from any folder. If the raw
+files give no artists, build.py writes nothing and keeps the last build, and deploy.py
+refuses to publish a build with no artists (added 20 Dec; before, running build.py from
+another folder wrote an empty build).
+
 Extra raw output from `crawl.py`: `data/raw/sitemap/<timestamp>.json` (episode URLs),
 `data/raw/episodes/<program>/<id>.json` (the page's `data` block: episode details and
 `documentProps.tracklistPrepared`, about 60 KB each), homepage snapshots (all sections
