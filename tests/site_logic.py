@@ -9,6 +9,7 @@ import datetime as dt
 import json
 import math
 import urllib.parse
+from pathlib import Path
 
 PAGE_SIZE = 50  # explore.js PAGE_SIZE
 STATES = {"ACT", "NSW", "NT", "QLD", "SA", "TAS", "VIC", "WA"}  # model.js STATE_NAMES
@@ -132,9 +133,8 @@ PAGE_RESULTS = """(() => ({
 
 
 def load_build(data_dir):
-    import os
-    with open(os.path.join(data_dir, "build", "home.json"), encoding="utf-8") as f:
+    with open(Path(data_dir) / "build" / "home.json", encoding="utf-8") as f:
         home = json.load(f)
-    with open(os.path.join(data_dir, "build", home["version"], "core.json"), encoding="utf-8") as f:
+    with open(Path(data_dir) / "build" / home["version"] / "core.json", encoding="utf-8") as f:
         core = json.load(f)
     return home, core

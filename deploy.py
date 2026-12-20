@@ -26,7 +26,6 @@ index.html. Afterwards the host keeps the newest two data folders (as build.py d
 locally) and drops hashed files (fonts included) more than a week old.
 """
 import argparse
-import glob
 import hashlib
 import json
 import os
@@ -34,15 +33,16 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import common
 
-ROOT = str(common.ROOT)
-SITE = os.path.join(ROOT, "site")
-BUILD = os.path.join(ROOT, "data", "build")
-RAW = os.path.join(ROOT, "data", "raw")
-HOSTING = os.path.join(ROOT, "hosting")
-DIST = os.path.join(ROOT, "dist")
+ROOT = common.ROOT
+SITE = ROOT / "site"
+BUILD = ROOT / "data" / "build"
+RAW = common.RAW
+HOSTING = ROOT / "hosting"
+DIST = ROOT / "dist"
 DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
 KEEP_VERSIONS = 2
 
@@ -58,8 +58,8 @@ HOME_FIELDS = {"version", "builtAt", "counts", "airplayFrom", "regions", "stubs"
 
 
 def hashed(name, data):
-    stem, ext = os.path.splitext(name)
-    return f"{stem}.{hashlib.sha256(data).hexdigest()[:10]}{ext}"
+    p = Path(name)
+    return f"{p.stem}.{hashlib.sha256(data).hexdigest()[:10]}{p.suffix}"
 
 
 def hash_font_urls(css, names):
@@ -74,25 +74,21 @@ def hash_font_urls(css, names):
 
 def check_data(version):
     """Stop if the build holds fields the site isn't meant to publish."""
-    with open(os.path.join(BUILD, "home.json"), encoding="utf-8") as f:
-        home = json.load(f)
+    home = json.loads((BUILD / "home.json").read_text(encoding="utf-8"))
     problems = []
     if set(home) - HOME_FIELDS:
         problems.append(f"home.json: {sorted(set(home) - HOME_FIELDS)}")
     if set(home["fresh"]["fields"]) - CORE_FIELDS:
         problems.append(f"home.json fresh: {sorted(set(home['fresh']['fields']) - CORE_FIELDS)}")
-    with open(os.path.join(BUILD, version, "core.json"), encoding="utf-8") as f:
-        core = json.load(f)
+    core = json.loads((BUILD / version / "core.json").read_text(encoding="utf-8"))
     if set(core["fields"]) - CORE_FIELDS:
         problems.append(f"core.json: {sorted(set(core['fields']) - CORE_FIELDS)}")
     if not core.get("rows") or not home.get("names"):
         sys.exit(f"Not deploying: the build in {BUILD} has no artists (review K5).")
-    details = os.path.join(BUILD, version, "details")
     extra = set()
-    for name in os.listdir(details):
-        with open(os.path.join(details, name), encoding="utf-8") as f:
-            for d in json.load(f).values():
-                extra |= set(d) - DETAIL_FIELDS
+    for path in (BUILD / version / "details").iterdir():
+        for d in json.loads(path.read_text(encoding="utf-8")).values():
+            extra |= set(d) - DETAIL_FIELDS
     if extra:
         problems.append(f"details: {sorted(extra)}")
     if problems:
@@ -142,12 +138,11 @@ def private_markers(raw):
                 windows.add(body[i:i + TEXT_WINDOW])
 
     def load(pattern):
-        for path in glob.glob(os.path.join(raw, *pattern)):
-            with open(path, encoding="utf-8") as f:
-                yield json.load(f)
+        for path in Path(raw).glob(pattern):
+            yield json.loads(path.read_text(encoding="utf-8"))
 
     n_artists = 0
-    for rec in load(("artists", "*.json")):
+    for rec in load("artists/*.json"):
         n_artists += 1
         pp = rec.get("pageProps") or {}
         artists.add((pp.get("profile") or {}).get("slug"))
@@ -156,15 +151,15 @@ def private_markers(raw):
         for key in ("reviewsOnArtist", "reviewsByUser"):
             for r in (pp.get(key) or {}).get("reviews") or []:
                 take_review(r)
-    for rec in load(("homepage", "*.json")):
+    for rec in load("homepage/*.json"):
         artists |= artist_slugs(rec)
         for r in (rec.get("reviewsShowcase") or {}).get("reviews") or []:
             take_review(r)
-    for rec in load(("history", "*.json")):
+    for rec in load("history/*.json"):
         for f in rec.get("fetches") or []:
             review_ids.update(str(r["id"]) for key in ("droppedReviews", "droppedReviewsByUser")
                               for r in f.get(key) or [] if r.get("id"))
-    for rec in load(("episodes", "*", "*.json")):
+    for rec in load("episodes/*/*.json"):
         artists |= artist_slugs(rec)
     return {"artists_saved": n_artists, "ids": fan_ids | review_ids, "fan_ids": fan_ids,
             "windows": windows, "artists": artists - {None}, "summaries": summaries - {""}}
@@ -172,13 +167,11 @@ def private_markers(raw):
 
 def published_strings(version):
     """Every string in the files the site publishes (keys too), as (file, string)."""
-    folder = os.path.join(BUILD, version)
-    files = [os.path.join(BUILD, "home.json"), os.path.join(folder, "core.json")] + \
-        sorted(glob.glob(os.path.join(folder, "details", "*.json")))
+    folder = BUILD / version
+    files = [BUILD / "home.json", folder / "core.json"] + sorted((folder / "details").glob("*.json"), key=str)
     for path in files:
-        with open(path, encoding="utf-8") as f:
-            stack = [json.load(f)]
-        name = os.path.relpath(path, BUILD).replace(os.sep, "/")
+        stack = [json.loads(path.read_text(encoding="utf-8"))]
+        name = path.relative_to(BUILD).as_posix()
         while stack:
             o = stack.pop()
             if isinstance(o, dict):
@@ -205,8 +198,7 @@ def check_privacy(version, raw=None):
             t = _norm(s)
             if any(t[i:i + TEXT_WINDOW] in m["windows"] for i in range(len(t) - TEXT_WINDOW + 1)):
                 found["review text"].append(f"{name}: {s[:30]!r}...")
-    with open(os.path.join(BUILD, "home.json"), encoding="utf-8") as f:
-        stubs = json.load(f).get("stubs") or {}
+    stubs = json.loads((BUILD / "home.json").read_text(encoding="utf-8")).get("stubs") or {}
     found["linked-only artists not seen as artists"] = [s for s in stubs if s not in m["artists"]]
     problems = [f"{label} ({len(v)}): " + "; ".join(v[:5]) for label, v in found.items() if v]
     if problems:
@@ -215,49 +207,43 @@ def check_privacy(version, raw=None):
 
 def assemble():
     """Build dist/ and return (version, hashed file names)."""
-    with open(os.path.join(BUILD, "home.json"), encoding="utf-8") as f:
-        version = json.load(f)["version"]
-    if not os.path.isdir(os.path.join(BUILD, version)):
+    version = json.loads((BUILD / "home.json").read_text(encoding="utf-8"))["version"]
+    if not (BUILD / version).is_dir():
         sys.exit(f"data/build/{version} is missing: run py build.py")
     check_data(version)
     check_privacy(version)
 
-    if os.path.isdir(DIST):
+    if DIST.is_dir():
         shutil.rmtree(DIST)
-    os.makedirs(os.path.join(DIST, "data", "build"))
-    with open(os.path.join(SITE, "index.html"), encoding="utf-8") as f:
-        page = f.read()
+    (DIST / "data" / "build").mkdir(parents=True)
+    page = (SITE / "index.html").read_text(encoding="utf-8")
     names = {}
     # Fonts first: style.css refers to them, so its hash covers theirs.
-    fonts = os.path.join(SITE, "fonts")
-    if os.path.isdir(fonts):
-        os.makedirs(os.path.join(DIST, "fonts"))
-        for name in sorted(os.listdir(fonts)):
-            with open(os.path.join(fonts, name), "rb") as f:
-                data = f.read()
-            out = name
-            if name.endswith(".woff2"):
-                out = names[f"fonts/{name}"] = hashed(name, data)
-            with open(os.path.join(DIST, "fonts", out), "wb") as f:
-                f.write(data)
-    with open(os.path.join(SITE, "style.css"), "rb") as f:
-        css = hash_font_urls(f.read().decode("utf-8"), names).encode("utf-8")
+    fonts = SITE / "fonts"
+    if fonts.is_dir():
+        (DIST / "fonts").mkdir()
+        for font in sorted(fonts.iterdir(), key=str):
+            data = font.read_bytes()
+            out = font.name
+            if font.suffix == ".woff2":
+                out = names[f"fonts/{font.name}"] = hashed(font.name, data)
+            (DIST / "fonts" / out).write_bytes(data)
+    css = hash_font_urls((SITE / "style.css").read_bytes().decode("utf-8"), names).encode("utf-8")
     names["style.css"] = hashed("style.css", css)
-    with open(os.path.join(DIST, names["style.css"]), "wb") as f:
-        f.write(css)
+    (DIST / names["style.css"]).write_bytes(css)
     if page.count('"/style.css"') != 1:
         sys.exit('site/index.html should refer to "/style.css" exactly once')
     page = page.replace('"/style.css"', f'"/{names["style.css"]}"')
     names["js"], page = copy_modules(page)
-    with open(os.path.join(DIST, "index.html"), "w", encoding="utf-8", newline="\n") as f:
+    with open(DIST / "index.html", "w", encoding="utf-8", newline="\n") as f:
         f.write(page)
-    for name in os.listdir(HOSTING):
-        shutil.copy2(os.path.join(HOSTING, name), DIST)
-    shutil.copy2(os.path.join(BUILD, "home.json"), os.path.join(DIST, "data", "build"))
-    shutil.copytree(os.path.join(BUILD, version), os.path.join(DIST, "data", "build", version))
+    for path in HOSTING.iterdir():
+        shutil.copy2(path, DIST)
+    shutil.copy2(BUILD / "home.json", DIST / "data" / "build")
+    shutil.copytree(BUILD / version, DIST / "data" / "build" / version)
 
-    files = sum(len(fs) for _, _, fs in os.walk(DIST))
-    size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(DIST) for f in fs)
+    all_files = [p for p in DIST.rglob("*") if p.is_file()]
+    files, size = len(all_files), sum(p.stat().st_size for p in all_files)
     print(f"dist/: {files} files, {size / 1024 / 1024:.1f} MB (data version {version}; "
           f"{names['js']}/, {names['style.css']})")
     return version, names
@@ -266,20 +252,15 @@ def assemble():
 def copy_modules(page):
     """Copy site/js/ to dist/js/<hash>/, the hash covering every module, and point
     index.html's /js/ URLs there. Returns the folder (js/<hash>) and the page."""
-    folder = os.path.join(SITE, "js")
-    modules = {}
-    for name in sorted(os.listdir(folder)):
-        with open(os.path.join(folder, name), "rb") as f:
-            modules[name] = f.read()
+    modules = {p.name: p.read_bytes() for p in sorted((SITE / "js").iterdir(), key=str)}
     digest = hashlib.sha256(b"".join(n.encode() + b"\0" + d + b"\0" for n, d in modules.items())).hexdigest()[:10]
     if page.count('<script type="module" src="/js/main.js">') != 1:
         sys.exit('site/index.html should load "/js/main.js" as a module exactly once')
     if missing := sorted(set(re.findall(r'"/js/([^"]*)"', page)) - set(modules)):
         sys.exit(f"site/index.html refers to modules that aren't in site/js/: {', '.join(missing)}")
-    os.makedirs(os.path.join(DIST, "js", digest))
+    (DIST / "js" / digest).mkdir(parents=True)
     for name, data in modules.items():
-        with open(os.path.join(DIST, "js", digest, name), "wb") as f:
-            f.write(data)
+        (DIST / "js" / digest / name).write_bytes(data)
     return f"js/{digest}", page.replace('"/js/', f'"/js/{digest}/')
 
 
@@ -330,22 +311,22 @@ def upload(host, remote, version, names):
     if have == "need":
         print(f"uploading data/build/{version} (about 260 files)")
         run([ssh, host, f"rm -rf {data}/{version}.part"])
-        run([scp, "-r", "-q", os.path.join(DIST, "data", "build", version), f"{host}:{data}/{version}.part"])
+        run([scp, "-r", "-q", str(DIST / "data" / "build" / version), f"{host}:{data}/{version}.part"])
         # scp from Windows creates folders the web server can't read (403): folders 755,
         # files 644, before the folder goes live.
         run([ssh, host, f"chmod -R u=rwX,go=rX {data}/{version}.part && mv {data}/{version}.part {data}/{version}"])
     else:
         print(f"data/build/{version} is already on the host")
-    top = [os.path.join(DIST, n) for n in (names["style.css"], ".htaccess", "robots.txt")]
+    top = [str(DIST / n) for n in (names["style.css"], ".htaccess", "robots.txt")]
     run([scp, "-q"] + top + [f"{host}:{remote}/"])
-    run([scp, "-r", "-q", os.path.join(DIST, "js"), f"{host}:{remote}/"])
+    run([scp, "-r", "-q", str(DIST / "js"), f"{host}:{remote}/"])
     run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/js"])
-    if os.path.isdir(os.path.join(DIST, "fonts")):
-        run([scp, "-r", "-q", os.path.join(DIST, "fonts"), f"{host}:{remote}/"])
+    if (DIST / "fonts").is_dir():
+        run([scp, "-r", "-q", str(DIST / "fonts"), f"{host}:{remote}/"])
         run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/fonts"])
     # home.json, then index.html: each copied beside the old one, then swapped in.
-    run([scp, "-q", os.path.join(DIST, "data", "build", "home.json"), f"{host}:{data}/home.json.part"])
-    run([scp, "-q", os.path.join(DIST, "index.html"), f"{host}:{remote}/index.html.part"])
+    run([scp, "-q", str(DIST / "data" / "build" / "home.json"), f"{host}:{data}/home.json.part"])
+    run([scp, "-q", str(DIST / "index.html"), f"{host}:{remote}/index.html.part"])
     run([ssh, host, " && ".join([
         # Also repairs folders from earlier deploys (an already uploaded data folder is
         # skipped above): every page file readable, nothing writable by others.

@@ -28,7 +28,7 @@ class TranslatePathTest(unittest.TestCase):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text("x", encoding="utf-8")
         self.root = root
-        for name, value in (("SITE", str(self.site)), ("DATA", str(self.data))):
+        for name, value in (("SITE", self.site), ("DATA", self.data)):
             patcher = mock.patch.object(serve, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -103,7 +103,7 @@ class DistModeTest(unittest.TestCase):
             patcher = mock.patch.object(serve, name, getattr(serve, name))
             patcher.start()
             self.addCleanup(patcher.stop)
-        serve.ROOT = str(self.root)
+        serve.ROOT = self.root
 
     def run_main(self, *argv):
         started = {}

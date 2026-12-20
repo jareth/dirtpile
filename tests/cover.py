@@ -14,9 +14,10 @@ import argparse
 import os
 import sys
 import unittest
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "tests", "coverage")
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "tests" / "coverage"
 
 
 def main():
@@ -29,15 +30,15 @@ def main():
         sys.exit("coverage.py isn't installed: py -m pip install -r requirements-dev.txt")
 
     os.chdir(ROOT)
-    sys.path.insert(0, ROOT)
+    sys.path.insert(0, str(ROOT))
     # Every script at the top level, run by the tests or not (a file no test imports
     # shows as 0%), and not the tests themselves.
-    cov = coverage.Coverage(branch=True, source=[ROOT], omit=["tests/*", "dist/*", "data/*"],
-                            data_file=os.path.join(OUT, ".coverage"))
-    os.makedirs(OUT, exist_ok=True)
+    cov = coverage.Coverage(branch=True, source=[str(ROOT)], omit=["tests/*", "dist/*", "data/*"],
+                            data_file=str(OUT / ".coverage"))
+    OUT.mkdir(parents=True, exist_ok=True)
     cov.start()
     try:
-        suite = unittest.defaultTestLoader.discover("tests", top_level_dir=ROOT)
+        suite = unittest.defaultTestLoader.discover("tests", top_level_dir=str(ROOT))
         ok = unittest.TextTestRunner(verbosity=0).run(suite).wasSuccessful()
         if args.render:
             from tests import render
@@ -51,8 +52,8 @@ def main():
         cov.save()
     print()
     total = cov.report(show_missing=True, skip_empty=True)
-    cov.html_report(directory=OUT, skip_empty=True, title="Unearthed Explorer coverage")
-    print(f"\n{total:.0f}% of lines and branches. HTML: {os.path.relpath(os.path.join(OUT, 'index.html'), ROOT)}"
+    cov.html_report(directory=str(OUT), skip_empty=True, title="Unearthed Explorer coverage")
+    print(f"\n{total:.0f}% of lines and branches. HTML: {(OUT / 'index.html').relative_to(ROOT)}"
           + ("" if ok else "\nSome tests failed: the numbers above are for a failing run."))
     sys.exit(0 if ok else 1)
 

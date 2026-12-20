@@ -44,7 +44,7 @@ class DeployCase(unittest.TestCase):
         patches = {"SITE": w / "site", "HOSTING": w / "hosting", "BUILD": w / "build", "DIST": w / "dist",
                    "RAW": w / "raw"}
         for name, path in patches.items():
-            p = mock.patch.object(deploy, name, str(path))
+            p = mock.patch.object(deploy, name, path)
             p.start()
             self.addCleanup(p.stop)
         self.w = w

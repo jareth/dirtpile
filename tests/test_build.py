@@ -200,8 +200,6 @@ class SiteFilesTest(BuildCase):
         with tempfile.TemporaryDirectory() as other:
             for old in ("20200101T000000", "20210101T000000", "20220101T000000"):
                 os.makedirs(os.path.join(other, "data", "build", old))
-            Path(other, "data", "build", "explore.js").parent.mkdir(parents=True, exist_ok=True)
-            Path(other, "data", "build", "explore.js").write_text("old")
             fx.build_site_data(other)
             left = sorted(os.listdir(os.path.join(other, "data", "build")))
             self.assertEqual(left, ["20220101T000000", "20261201T120000", "home.json"])

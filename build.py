@@ -17,10 +17,8 @@ review link names both artists and nothing else (see readme, Reviews).
 import argparse
 import collections
 import difflib
-import glob
 import json
 import math
-import os
 import re
 import shutil
 import sys
@@ -34,8 +32,8 @@ from common import ARTIST_URL_RE, is_slug, iter_json, norm_space, parse_time, sp
 
 # From the project folder, not the current one: run from elsewhere, relative paths found
 # no artists and wrote an empty build that deploy.py would have published (review K5).
-RAW = str(common.RAW)
-OUT = str(common.ROOT / "data" / "build")
+RAW = common.RAW
+OUT = common.ROOT / "data" / "build"
 UNEARTHED = "https://www.abc.net.au/triplejunearthed/artist/"
 
 RELATED_PER_ARTIST = 24
@@ -85,7 +83,7 @@ TAG_SYNONYMS = {
     "alt": "alternative", "alt rock": "alternative rock", "alt pop": "alternative pop",
     "lofi": "lo fi", "electronica": "electronic", "edm": "electronic dance",
     "hyper pop": "hyperpop", "dreampop": "dream pop", "postpunk": "post punk",
-    "emo rap": "emo rap", "metal core": "metalcore", "deathcore": "deathcore",
+    "metal core": "metalcore", "death core": "deathcore",
 }
 
 # Tags that are about place rather than sound. They'd link artists by geography, which
@@ -246,7 +244,7 @@ def load_artists():
     """slug -> pageProps, and slug -> fetch history. Artists whose page has gone (404 on
     the last fetch) are left out."""
     artists, histories, gone = {}, {}, set()
-    for path, rec in iter_json(sorted(glob.glob(os.path.join(RAW, "artists", "*.json")))):
+    for path, rec in iter_json(sorted(RAW.glob("artists/*.json"), key=str)):
         pp = rec.get("pageProps") or {}
         p = pp.get("profile") or {}
         if not is_slug(p.get("slug")):
@@ -265,7 +263,7 @@ def load_homepage():
     {id: review}. These keep freshness current between artist fetches."""
     tracks = collections.defaultdict(dict)
     reviews = collections.defaultdict(dict)
-    for path, snap in iter_json(sorted(glob.glob(os.path.join(RAW, "homepage", "*.json")))):
+    for path, snap in iter_json(sorted(RAW.glob("homepage/*.json"), key=str)):
         ts = snap.get("tracksShowcase") or {}
         totd = ts.get("trackOfTheDay")
         for t in (ts.get("discoverTracks") or []) + (ts.get("popularTracks") or []) + \
@@ -285,7 +283,7 @@ def load_airplay():
     plays = collections.defaultdict(list)  # slug -> [(date, title)]
     names = {}
     seen = set()
-    for path, rec in iter_json(sorted(glob.glob(os.path.join(RAW, "episodes", "*", "*.json")))):
+    for path, rec in iter_json(sorted(RAW.glob("episodes/*/*.json"), key=str)):
         if rec.get("episodeId") in seen:
             continue
         seen.add(rec.get("episodeId"))
@@ -687,6 +685,18 @@ class EmptyBuild(Exception):
     """The raw files gave no artists: nothing is written, so the last good build stays."""
 
 
+def core_row(d):
+    """An artist's row in core.json (and in home.json's fresh list), in CORE_FIELDS order.
+    Inferred styles go as [term, weight, via], the weight to 2 places."""
+    row = []
+    for f in CORE_FIELDS:
+        if f == "inferred":
+            row.append([[i["term"], round(i["weight"], 2), i["via"]] for i in d["inferred"]])
+        else:
+            row.append(d[f])
+    return row
+
+
 def write_site(index):
     """Write the files the site loads, into a new folder per build:
 
@@ -704,15 +714,13 @@ def write_site(index):
     if not index.get("artists"):
         raise EmptyBuild(f"No artists in the index (raw folder {RAW}): not writing a build.")
     version = index["builtAt"].replace("-", "").replace(":", "")[:15]  # 20261220T101500
-    folder = os.path.join(OUT, version)
-    os.makedirs(os.path.join(folder, "details"), exist_ok=True)
+    folder = OUT / version
+    (folder / "details").mkdir(parents=True, exist_ok=True)
     docs = index["artists"]
     row_of = {d["slug"]: i for i, d in enumerate(docs)}
-    core_row = lambda d: [[[i["term"], round(i["weight"], 2), i["via"]] for i in d["inferred"]]
-                          if f == "inferred" else d[f] for f in CORE_FIELDS]
     core = {"fields": CORE_FIELDS, "rows": [core_row(d) for d in docs]}
     core_text = compact(core)
-    write_text(os.path.join(folder, "core.json"), core_text)
+    write_text(folder / "core.json", core_text)
     shards = collections.defaultdict(dict)
     for d in docs:
         det = {f: d[f] for f in DETAIL_FIELDS if d[f]}
@@ -723,7 +731,7 @@ def write_site(index):
     for n in range(SHARDS):
         text = compact(shards.get(f"{n:02x}", {}))
         shard_bytes += len(text.encode("utf-8"))
-        write_text(os.path.join(folder, "details", f"{n:02x}.json"), text)
+        write_text(folder / "details" / f"{n:02x}.json", text)
     home = {k: index[k] for k in ("builtAt", "counts", "airplayFrom", "regions", "stubs")}
     # Style suggestions: terms used by at least two artists (a term only one artist uses
     # still works as a filter; it just isn't suggested). [term, artists].
@@ -738,14 +746,11 @@ def write_site(index):
     home["fresh"] = {"fields": CORE_FIELDS,
                      "rows": [core_row(d) for d in sorted(docs, key=lambda d: -freshness(d, now))[:HOME_FRESH]]}
     home_text = compact(home)
-    write_text(os.path.join(OUT, "home.json"), home_text)
-    # Older builds: keep the newest few folders, drop the rest and the old single-file output.
-    folders = sorted(f for f in os.listdir(OUT) if re.fullmatch(r"\d{8}T\d{6}", f))
+    write_text(OUT / "home.json", home_text)
+    # Older builds: keep the newest few folders, drop the rest.
+    folders = sorted(f.name for f in OUT.iterdir() if re.fullmatch(r"\d{8}T\d{6}", f.name))
     for old in folders[:-KEEP_VERSIONS]:
-        shutil.rmtree(os.path.join(OUT, old))
-    for old in ("explore.js", "index.json"):
-        if os.path.exists(os.path.join(OUT, old)):
-            os.remove(os.path.join(OUT, old))
+        shutil.rmtree(OUT / old)
     kb = lambda n: f"{n / 1024:,.0f} KB"
     print(f"wrote {OUT}/home.json ({kb(len(home_text.encode()))}), {version}/core.json "
           f"({kb(len(core_text.encode()))}) and {SHARDS} detail files ({kb(shard_bytes)} in all, "
@@ -768,7 +773,7 @@ def main():
                                             names.get(r["slug"], r["slug"])) for x in r["reasons"]]
         print(json.dumps(doc, indent=2, ensure_ascii=False) if doc else f"{args.show}: not saved")
         return
-    os.makedirs(OUT, exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
     c = index["counts"]
     with_rel = sum(1 for d in index["artists"] if d["related"])
     print(f"{c['artists']} artists ({with_rel} with related artists), {c['stubs']} linked-only artists, "

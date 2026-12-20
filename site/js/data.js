@@ -15,21 +15,36 @@ export const site = {
   bySlug: null,   // slug -> artist
 };
 
-// Fetch JSON, trying again after a dropped connection or a request that stalls (the
-// local dev server does both; so can a bad mobile connection). timeout is per try, in ms.
-async function getJSON(url, { tries = 3, timeout = 10000 } = {}) {
+// A file that didn't load. final: asking again won't help (a 4xx, or not JSON).
+class LoadError extends Error {
+  constructor(message, final) {
+    super(message);
+    this.final = final;
+  }
+}
+
+// Fetch JSON, trying again after a dropped connection, a request that stalls or a server
+// error (the local dev server drops and stalls; so can a bad mobile connection), but not
+// after a 4xx or a file that isn't JSON (review Q6). timeout is per try, in ms.
+export async function getJSON(url, { tries = 3, timeout = 10000 } = {}) {
   for (let i = 1; ; i++) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), timeout);
+    let error;
     try {
       const r = await fetch(url, { signal: stop.signal });
-      if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-      return await r.json();
+      if (!r.ok) {
+        error = new LoadError(`${url}: HTTP ${r.status}`, r.status < 500);
+      } else {
+        const text = await r.text();
+        try { return JSON.parse(text); } catch (e) { error = new LoadError(`${url}: not JSON`, true); }
+      }
     } catch (e) {
-      if (i >= tries || /HTTP 4/.test(e.message)) throw stop.signal.aborted ? new Error(`${url}: no response`) : e;
-      await new Promise(res => setTimeout(res, 300 * i));
+      error = new LoadError(stop.signal.aborted ? `${url}: no response` : `${url}: ${e.message}`, false);
     } finally {
       clearTimeout(timer);
     }
+    if (error.final || i >= tries) throw error;
+    await new Promise(res => setTimeout(res, 300 * i));
   }
 }
 

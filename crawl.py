@@ -548,10 +548,10 @@ def plan_recrawls(state, verbose=True):
     due = due_recrawls(arts, itertools.chain(
         homepage_triggers(arts, snapshots), played_triggers(arts, episodes),
         reviewed_triggers(arts), age_triggers(arts, now)))
-    old = state.recrawl
-    state.recrawl = {slug: {"since": (old.get(slug) or {}).get("since") or now_iso(),
-                            "reasons": sorted(d["reasons"]), "triggered": d["triggered"]}
-                     for slug, d in sorted(due.items())}
+    old, state.recrawl = state.recrawl, {}
+    for slug, d in sorted(due.items()):
+        since = (old.get(slug) or {}).get("since") or now_iso()  # when it first became due
+        state.recrawl[slug] = {"since": since, "reasons": sorted(d["reasons"]), "triggered": d["triggered"]}
     rechecked = recheck_missing(state, now)
     state.save()
 

@@ -48,18 +48,19 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, ROOT)
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
 
 import build  # noqa: E402
 import serve  # noqa: E402
 from tests import fixtures  # noqa: E402
 from tests import site_logic  # noqa: E402
 
-BASELINE = os.path.join(HERE, "render", "baseline")
-OUTPUT = os.path.join(HERE, "render", "output")
+BASELINE = HERE / "render" / "baseline"
+OUTPUT = HERE / "render" / "output"
 
 VIEWPORTS = {"desktop": {"width": 1280, "height": 800, "mobile": False},
              "mobile": {"width": 390, "height": 844, "mobile": True}}
@@ -108,10 +109,10 @@ class JsCoverage:
     combined."""
 
     def __init__(self, dt):
-        folder = os.path.join(ROOT, "site", "js")
         self.src = {}
-        for name in sorted(os.listdir(folder)):
-            with open(os.path.join(folder, name), encoding="utf-8", newline="") as f:
+        for path in sorted((ROOT / "site" / "js").glob("*.js"), key=str):
+            name = path.name
+            with open(path, encoding="utf-8", newline="") as f:
                 self.src[name] = f.read()
             # V8 offsets count UTF-16 units; they match str indexes while the code has no
             # characters outside the BMP.
@@ -173,7 +174,7 @@ class JsCoverage:
             missed += [f"{name}:{no}" for no in mine]
             sections.append(f"<h2>{name}: {lines - len(mine)} of {lines} lines"
                             f"{', not in full: ' + spans(mine) if mine else ''}</h2><pre>{''.join(parts)}</pre>")
-        path = os.path.join(OUTPUT, "js-coverage.html")
+        path = OUTPUT / "js-coverage.html"
         with open(path, "w", encoding="utf-8") as f:
             f.write("<!doctype html><meta charset=utf-8><title>site/js coverage</title><style>"
                     "body{font:13px/1.45 Consolas,monospace;margin:1em}h2{font-size:14px;margin:2em 0 .5em}"
@@ -315,7 +316,7 @@ def find_browser():
                   shutil.which("msedge"), shutil.which("google-chrome"), shutil.which("chromium"),
                   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
     for c in candidates:
-        if c and os.path.isfile(c):
+        if c and Path(c).is_file():
             return c
     sys.exit("No Edge or Chrome found; set TOPSOIL_BROWSER to a Chromium-based browser.")
 
@@ -330,10 +331,13 @@ def browser():
                              "--disable-features=Translate,msEdgeSidebarV2,msUndersideButton",
                              "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        port_file = os.path.join(profile, "DevToolsActivePort")
+        port_file = Path(profile) / "DevToolsActivePort"
         for _ in range(200):
-            if os.path.exists(port_file) and open(port_file).read().strip():
-                break
+            try:
+                if port_file.read_text().strip():
+                    break
+            except OSError:  # not there yet, or (Windows) still being written
+                pass
             time.sleep(0.1)
         else:
             sys.exit("The browser didn't start its DevTools server.")
@@ -358,7 +362,7 @@ def browser():
 def site_server(data_dir):
     """serve.py's handler, with the data folder pointed at data_dir/ (holding build/)."""
     old = serve.DATA
-    serve.DATA = data_dir
+    serve.DATA = Path(data_dir)
 
     class Quiet(serve.Handler):
         def log_message(self, *a):
@@ -522,8 +526,8 @@ def write_report(results, real):
     for r in results:
         status = "ok" if r["ok"] else "FAIL"
         imgs = []
-        if not real and os.path.exists(os.path.join(BASELINE, r["name"] + ".png")):
-            imgs.append(("baseline", os.path.relpath(os.path.join(BASELINE, r["name"] + ".png"), OUTPUT)))
+        if not real and (BASELINE / (r["name"] + ".png")).exists():
+            imgs.append(("baseline", f"../baseline/{r['name']}.png"))  # from OUTPUT
         imgs.append(("this run", r["name"] + ".png"))
         if r.get("diff"):
             imgs.append(("changed pixels", r["name"] + ".diff.png"))
@@ -538,8 +542,7 @@ def write_report(results, real):
             "img{width:100%;border:1px solid #ccc}</style>"
             f"<h1>Topsoil render tests{' (real data)' if real else ''}</h1>"
             f"<p>{sum(r['ok'] for r in results)} of {len(results)} screenshots passed.</p>" + "".join(rows))
-    with open(os.path.join(OUTPUT, "report.html"), "w", encoding="utf-8") as f:
-        f.write(page)
+    (OUTPUT / "report.html").write_text(page, encoding="utf-8")
 
 
 # ---------------------------------------------------------------- main
@@ -809,6 +812,22 @@ def load_errors(dt, base):
     app_js(dt, "app.data.loadCore()")
     slug = app_js(dt, "app.data.site.artists[0].slug")
     shard = app_js(dt, f"app.data.shardOf({json.dumps(slug)})")
+    # Review Q6: a 4xx or a file that isn't JSON is asked for once; a lost connection is
+    # tried again (3 times).
+    dt.call("Page.navigate", url=base + "/")
+    wait_for(dt, APP_READY)
+    dt.call("Network.setBlockedURLs", urls=["*/dropped.json"])
+    try:
+        for url, tries in (("/data/build/no-such-file.json", 1), ("/js/main.js", 1), ("/data/build/dropped.json", 3)):
+            dt.events.clear()
+            got = app_js(dt, f"app.data.getJSON({json.dumps(url)}).then(() => 'loaded', e => e.message)")
+            dt.pump(0.2)
+            asked = sum(1 for e in dt.events if e.get("method") == "Network.requestWillBeSent"
+                        and e["params"]["request"]["url"].endswith(url))
+            if asked != tries or got == "loaded":
+                problems.append(f"{url}: asked for {asked} times ({got!r}), expected {tries}")
+    finally:
+        dt.call("Network.setBlockedURLs", urls=[])
     for blocked, path in (("*/home.json", "/"), ("*/core.json", "/explore?style=indie"),
                           (f"*/details/{shard}.json", f"/artist/{urllib.parse.quote(slug)}")):
         dt.call("Network.setBlockedURLs", urls=[blocked])
@@ -872,8 +891,7 @@ def explore_logic(dt, base, data_dir):
 
 def real_screens():
     """The real build's screens: the fixture's artist pages become real artists."""
-    with open(os.path.join(ROOT, "data", "build", "home.json"), encoding="utf-8") as f:
-        home = json.load(f)
+    home = json.loads((ROOT / "data" / "build" / "home.json").read_text(encoding="utf-8"))
     names = home["names"]
     longest = max(names, key=lambda n: len(n[1]))
     screens = dict(SCREENS)
@@ -899,20 +917,20 @@ def main():
     if args.real and args.update:
         sys.exit("--update applies to the fixture data only")
 
-    if os.path.isdir(OUTPUT):
+    if OUTPUT.is_dir():
         shutil.rmtree(OUTPUT)
-    os.makedirs(OUTPUT)
-    os.makedirs(BASELINE, exist_ok=True)
+    OUTPUT.mkdir(parents=True)
+    BASELINE.mkdir(parents=True, exist_ok=True)
 
     with contextlib.ExitStack() as stack:
         if args.real:
-            data_dir = os.path.join(ROOT, "data")
+            data_dir = ROOT / "data"
             screens = real_screens()
         else:
             tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="topsoil-data-"))
             with contextlib.redirect_stdout(io.StringIO()):
                 fixtures.build_site_data(tmp)
-            data_dir = os.path.join(tmp, "data")
+            data_dir = Path(tmp) / "data"
             screens = SCREENS
         base = stack.enter_context(site_server(data_dir))
         dt = stack.enter_context(browser())
@@ -932,8 +950,7 @@ def main():
             path, ready, action = screens[screen]
             png, notes = render_screen(dt, base, path, ready, action, viewport, scheme)
             shots[name] = png
-            with open(os.path.join(OUTPUT, name + ".png"), "wb") as f:
-                f.write(png)
+            (OUTPUT / (name + ".png")).write_bytes(png)
             results.append({"name": name, "notes": notes, "ok": not notes})
             print(f"{'ok  ' if not notes else 'FAIL'} {name}" + "".join(f"\n       {n}" for n in notes), flush=True)
 
@@ -1017,31 +1034,28 @@ def main():
         if coverage:
             lines, missed, cov_path = coverage.report()
             print(f"site/js coverage: {lines - len(missed)} of {lines} lines of code ran in full "
-                  f"({(lines - len(missed)) / lines:.0%}). See {os.path.relpath(cov_path, ROOT)}")
+                  f"({(lines - len(missed)) / lines:.0%}). See {cov_path.relative_to(ROOT)}")
 
         if not args.real:
             dt.call("Page.navigate", url="about:blank")
             dt.pump(0.3)
             for r in results:
-                base_path = os.path.join(BASELINE, r["name"] + ".png")
+                base_path = BASELINE / (r["name"] + ".png")
                 if args.update:
-                    with open(base_path, "wb") as f:
-                        f.write(shots[r["name"]])
+                    base_path.write_bytes(shots[r["name"]])
                     continue
-                if not os.path.exists(base_path):
+                if not base_path.exists():
                     r["notes"].append("no baseline yet: run py tests/render.py --update to accept it")
                     r["ok"] = False
                     continue
-                with open(base_path, "rb") as f:
-                    c = compare(dt, f.read(), shots[r["name"]])
+                c = compare(dt, base_path.read_bytes(), shots[r["name"]])
                 if c.get("size"):
                     w0, h0, w1, h1 = c["size"]
                     r["notes"].append(f"size changed: baseline {w0}x{h0}, now {w1}x{h1}")
                 elif c["changed"] / c["total"] > MAX_CHANGED:
                     r["notes"].append(f"{c['changed']:,} pixels changed ({c['changed'] / c['total']:.2%})")
                     r["diff"] = True
-                    with open(os.path.join(OUTPUT, r["name"] + ".diff.png"), "wb") as f:
-                        f.write(base64.b64decode(c["diff"]))
+                    (OUTPUT / (r["name"] + ".diff.png")).write_bytes(base64.b64decode(c["diff"]))
                 if r["notes"] and r["ok"]:
                     r["ok"] = False
                     print(f"DIFF {r['name']}: {r['notes'][-1]}")
@@ -1049,8 +1063,8 @@ def main():
     write_report(results, args.real)
     failed = [r["name"] for r in results if not r["ok"]]
     print(f"\n{len(results) - len(failed)} of {len(results)} screenshots passed"
-          + (f"; baselines updated in {os.path.relpath(BASELINE, ROOT)}" if args.update else "")
-          + f". Report: {os.path.relpath(os.path.join(OUTPUT, 'report.html'), ROOT)}")
+          + (f"; baselines updated in {BASELINE.relative_to(ROOT)}" if args.update else "")
+          + f". Report: {(OUTPUT / 'report.html').relative_to(ROOT)}")
     if failed or not shard_ok or not escape_ok or not odd_ok or not logic_ok or not hostile_ok \
             or not used_ok or not failing_ok:
         sys.exit(1)

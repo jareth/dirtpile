@@ -21,13 +21,14 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STAMP = os.path.join(ROOT, "tests", ".last-pass.json")
+ROOT = Path(__file__).resolve().parent.parent
+STAMP = ROOT / "tests" / ".last-pass.json"
 
 # What each suite depends on: folders (walked) and files, relative to the project.
 UNIT = ["common.py", "fetch.py", "page_data.py", "history.py", "crawl.py", "build.py", "deploy.py", "serve.py",
-        "report.py", "scrape_sample.py", "hosting", "site/index.html", "site/js", "site/style.css",
+        "report.py", "hosting", "site/index.html", "site/js", "site/style.css",
         "tests"]
 RENDER = ["common.py", "build.py", "serve.py", "history.py", "fetch.py", "page_data.py", "site/index.html",
           "site/js", "site/style.css", "tests/render.py", "tests/fixtures.py", "tests/site_logic.py",
@@ -36,22 +37,22 @@ SKIP_DIRS = {"__pycache__", "output", "coverage"}
 
 
 def files_under(full):
-    if os.path.isfile(full):
+    """full if it's a file, else the files under it (not hidden, compiled or skipped)."""
+    if full.is_file():
         return [full]
     out = []
     for d, dirs, fs in os.walk(full):
         dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
-        out += [os.path.join(d, f) for f in fs if not (f.startswith(".") or f.endswith(".pyc"))]
-    return sorted(out)
+        out += [Path(d) / f for f in fs if not (f.startswith(".") or f.endswith(".pyc"))]
+    return sorted(out, key=str)
 
 
 def digest(paths):
     h = hashlib.sha256()
     for rel in paths:
-        for f in files_under(os.path.join(ROOT, rel)):
-            h.update(os.path.relpath(f, ROOT).replace(os.sep, "/").encode() + b"\0")
-            with open(f, "rb") as fh:
-                h.update(fh.read())
+        for f in files_under(ROOT / rel):
+            h.update(f.relative_to(ROOT).as_posix().encode() + b"\0")
+            h.update(f.read_bytes())
     return h.hexdigest()
 
 

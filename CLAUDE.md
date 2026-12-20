@@ -14,7 +14,6 @@ live.
 
 ## Layout
 
-- `scrape_sample.py`: fetches the Unearthed homepage and saves each artist's raw record.
 - `crawl.py`: resumable artist discovery crawler (sitemap, homepage, episode
   tracklists, review links) and recrawler (`due`, triggers in readme); queues in
   `data/state/crawl.json`. Run one command at a time.

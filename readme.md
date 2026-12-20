@@ -289,10 +289,10 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
 ## Phase 1 status
 
 ### Scripts
-- `scrape_sample.py`: fetches the homepage, takes all 75 newest tracks (or
-  `--pages N` x 20), and saves each unique artist's raw record.
-  Output: `data/raw/homepage/<timestamp>.json` and `data/raw/artists/<slug>.json`.
-  Re-runnable; skips artists already saved unless `--force`.
+- `scrape_sample.py` (retired 21 Dec, review C11): the first sampler, which saved the
+  homepage's artists. `crawl.py homepage` and `artists` do the same and keep history;
+  its `--force` overwrote records without it. Its homepage snapshots are still in
+  `data/raw/homepage/` (with `sampledTracks`, which the build and planner don't read).
 - `crawl.py`: the artist discovery crawler (see "Listing all artists"). Subcommands:
   `sitemap`, `homepage`, `episodes`, `artists` (network, 15s+ apart) and `status`,
   `rebuild` (offline). Every slug it sees goes into one queue in
@@ -390,8 +390,7 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   `test_common.py` (the shared helpers), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
   `--dist`, the CSP, `.js` sent as JavaScript), `test_site_js.py` (modules preloaded,
-  imports, HTML written only through `html.js`), `test_report.py` and
-  `test_scrape_sample.py`.
+  imports, HTML written only through `html.js`) and `test_report.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with
   the start box open, explore, explore filtered, explore with no results, an artist, an
   artist with a very long name, a linked-only artist) at desktop (1280px) and mobile
@@ -559,6 +558,9 @@ The full crawl (7,767 artists) made a single `explore.js` of 28.5 MB (4.6 MB gzi
   so an open page never mixes two builds. The newest two folders are kept.
 - Style suggestions only include terms used by at least two artists; any term still
   works as a filter.
+- The site asks for a file again (3 tries) after a dropped connection, a stall or a 5xx,
+  but not after a 4xx or a file that isn't JSON, which won't change on a retry (21 Dec,
+  review Q6).
 - Dropped from the output: track titles (unused) and Unearthed URLs (built from the slug).
 - Considered and rejected: separate lists per region and style, fetched and merged in
   the browser. A Brisbane query would load 43 KB instead of the 546 KB core, but the
@@ -572,7 +574,6 @@ All use only the Python standard library (coverage.py, for `tests/cover.py`, is 
 dev-only exception).
 
 ```
-py scrape_sample.py --contact you@example.com
 py report.py
 
 py crawl.py rebuild                       # queue artists linked from files already saved
@@ -594,8 +595,8 @@ another folder wrote an empty build).
 Extra raw output from `crawl.py`: `data/raw/sitemap/<timestamp>.json` (episode URLs),
 `data/raw/episodes/<program>/<id>.json` (the page's `data` block: episode details and
 `documentProps.tracklistPrepared`, about 60 KB each), homepage snapshots (all sections
-since 19 Dec, about 215 KB; earlier ones only `tracksShowcase`; `scrape_sample.py`
-snapshots keep a trimmed version) and `data/raw/history/<slug>.json` (fetch history).
+since 19 Dec, about 215 KB; earlier ones only `tracksShowcase`; the retired
+`scrape_sample.py`'s snapshots keep a trimmed version) and `data/raw/history/<slug>.json` (fetch history).
 
 ### Recrawls and history
 `crawl.py artists` plans recrawls at the start of each run (`plan_recrawls`, about 5s

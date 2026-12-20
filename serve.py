@@ -21,10 +21,10 @@ from pathlib import Path
 
 import common
 
-ROOT = str(common.ROOT)
-SITE = os.path.join(ROOT, "site")
-DATA = os.path.join(ROOT, "data")
-HTACCESS = os.path.join(ROOT, "hosting", ".htaccess")
+ROOT = common.ROOT
+SITE = ROOT / "site"
+DATA = ROOT / "data"
+HTACCESS = ROOT / "hosting" / ".htaccess"
 
 
 def host_csp(path=HTACCESS):
@@ -57,7 +57,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         is refused, and the resolved path must still be inside its folder (review S6)."""
         path = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])
         parts = [p for p in path.split("/") if p not in ("", ".")]
-        missing = os.path.join(DATA, "__missing__")  # doesn't exist: a 404
+        missing = str(DATA / "__missing__")  # doesn't exist: a 404
         if any(p == ".." or "\\" in p or ":" in p or "\0" in p for p in parts):
             return missing
         if parts[:1] == ["data"]:
@@ -65,11 +65,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # host (Options -Indexes there).
             if parts[1:2] != ["build"]:
                 return missing
-            local = inside(os.path.join(DATA, "build"), parts[2:])
+            local = inside(DATA / "build", parts[2:])
             return local if local and os.path.isfile(local) else missing
         local = inside(SITE, parts)
         # A file, or else the page: folders are never listed (the host has -Indexes).
-        return local if local and os.path.isfile(local) else os.path.join(SITE, "index.html")
+        return local if local and os.path.isfile(local) else str(SITE / "index.html")
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
@@ -86,9 +86,9 @@ def main():
     args = sys.argv[1:]
     if "--dist" in args:
         args.remove("--dist")
-        SITE = os.path.join(ROOT, "dist")
-        DATA = os.path.join(SITE, "data")
-        if not os.path.isdir(SITE):
+        SITE = ROOT / "dist"
+        DATA = SITE / "data"
+        if not SITE.is_dir():
             sys.exit("dist/ is missing: run py deploy.py")
     port = int(args[0]) if args else 8765
     handler = lambda *a, **k: Handler(*a, directory=SITE, **k)

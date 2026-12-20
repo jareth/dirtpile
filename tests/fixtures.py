@@ -204,8 +204,8 @@ def data_root(root):
     from unittest import mock
     import build
     stack = contextlib.ExitStack()
-    stack.enter_context(mock.patch.object(build, "RAW", str(Path(root) / "data" / "raw")))
-    stack.enter_context(mock.patch.object(build, "OUT", str(Path(root) / "data" / "build")))
+    stack.enter_context(mock.patch.object(build, "RAW", Path(root) / "data" / "raw"))
+    stack.enter_context(mock.patch.object(build, "OUT", Path(root) / "data" / "build"))
     return stack
 
 
