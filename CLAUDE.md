@@ -21,7 +21,9 @@ live.
 - `report.py`: summarises the raw files into `data/report.md`.
 - `page_data.py`: extracts embedded page JSON in both Next.js formats (old
   `__NEXT_DATA__` and the current React Server Components payload), and linked artists.
-- `fetch.py`: polite fetcher and atomic JSON writes, shared by the scrapers.
+- `common.py`: what every script shares: paths, URLs, slugs, times, saved JSON files
+  (atomic writes, one reader), raw record lookups and list splitting.
+- `fetch.py`: polite fetcher, shared by the scrapers.
 - `history.py`: per-artist fetch history (what each recrawl no longer shows).
 - `build.py`: offline build step, raw files to `data/build/home.json` plus a versioned
   folder with `core.json` and 256 `details/NN.json` shards (styles, airplay, related

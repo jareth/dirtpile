@@ -2,12 +2,9 @@
 No network: urlopen, robots.txt and sleeping are all replaced."""
 import contextlib
 import io
-import json
-import tempfile
 import unittest
 import urllib.error
 import warnings
-from pathlib import Path
 from unittest import mock
 
 import fetch
@@ -47,22 +44,6 @@ class FailingRead(io.BytesIO):
 
     def read(self, *a):
         raise self.error
-
-
-class WriteJsonTest(unittest.TestCase):
-    def test_writes_utf8_and_leaves_no_temp_file(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "a" / "b.json"
-            fetch.write_json(p, {"name": "Reneé", "n": 1})
-            self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {"name": "Reneé", "n": 1})
-            self.assertEqual([x.name for x in p.parent.iterdir()], ["b.json"])
-
-    def test_overwrites(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "b.json"
-            fetch.write_json(p, [1])
-            fetch.write_json(p, [2])
-            self.assertEqual(json.loads(p.read_text(encoding="utf-8")), [2])
 
 
 class UserAgentTest(unittest.TestCase):
@@ -198,36 +179,6 @@ class FetcherTest(unittest.TestCase):
         sleep.assert_called_once_with(15.0)  # 20s gap, 5s already passed
 
 
-class ReadJsonTest(unittest.TestCase):
-    """Review C7: one shared reader for saved files."""
-    BAD = (b'{"cut short', b"\xff\xfe\x00\x01", b"not json", b"[1, 2]", b"")
-
-    def test_bad_files_raise_one_error_naming_the_file(self):
-        with tempfile.TemporaryDirectory() as d:
-            for i, body in enumerate(self.BAD):
-                p = Path(d) / f"{i}.json"
-                p.write_bytes(body)
-                with self.assertRaises(fetch.RawFileError) as e:
-                    fetch.read_json(p)
-                self.assertIn(str(p), str(e.exception))
-            with self.assertRaises(fetch.RawFileError):
-                fetch.read_json(Path(d) / "missing.json")
-
-    def test_iter_json_reports_and_skips_bad_files(self):
-        with tempfile.TemporaryDirectory() as d:
-            paths = []
-            for i, body in enumerate((b'{"a": 1}',) + self.BAD + (b'{"b": 2}',)):
-                paths.append(Path(d) / f"{i}.json")
-                paths[-1].write_bytes(body)
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                got = list(fetch.iter_json(paths))
-        self.assertEqual([data for _, data in got], [{"a": 1}, {"b": 2}])
-        self.assertEqual(out.getvalue().count("skipping unreadable"), len(self.BAD))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class RetryAfterTest(unittest.TestCase):
@@ -239,3 +190,7 @@ class RetryAfterTest(unittest.TestCase):
         self.assertEqual(fetch.retry_after({"Retry-After": "Sun, 20 Dec 2026 09:00:00 GMT"}, now), 0)
         for headers in ({}, None, {"Retry-After": ""}, {"Retry-After": "soon"}, {"Retry-After": "-5"}):
             self.assertIsNone(fetch.retry_after(headers, now), headers)
+
+
+if __name__ == "__main__":
+    unittest.main()

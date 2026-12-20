@@ -33,7 +33,9 @@ import shutil
 import subprocess
 import sys
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+import common
+
+ROOT = str(common.ROOT)
 SITE = os.path.join(ROOT, "site")
 BUILD = os.path.join(ROOT, "data", "build")
 RAW = os.path.join(ROOT, "data", "raw")
@@ -43,7 +45,9 @@ DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
 KEEP_VERSIONS = 2
 
 # What the published data may contain (build.py, write_site). Anything else stops the
-# deploy: reviewers' names and review text must never reach the public site.
+# deploy: reviewers' names and review text must never reach the public site. Kept apart
+# from build.py's lists on purpose: a field added there isn't published until it's added
+# here too, after a look at what it holds (a test checks the two agree).
 CORE_FIELDS = {"slug", "name", "region", "state", "genres", "tags", "inferred", "latestUpload",
                "lastReviewed", "reviews", "reviews30", "reviewBuzz", "plays", "plays90", "lastPlayed"}
 DETAIL_FIELDS = {"summary", "soundsLike", "links", "related"}

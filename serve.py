@@ -19,7 +19,9 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+import common
+
+ROOT = str(common.ROOT)
 SITE = os.path.join(ROOT, "site")
 DATA = os.path.join(ROOT, "data")
 HTACCESS = os.path.join(ROOT, "hosting", ".htaccess")

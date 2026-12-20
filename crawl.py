@@ -57,17 +57,15 @@ import sys
 import time
 from pathlib import Path
 
+import common
 import history
-from fetch import (BASE, Fetcher, FetchError, RawFileError, RobotsDisallowed, iter_json, now_iso,
-                   read_json, user_agent, write_json)
-from page_data import (ARTIST_URL_RE, PageFormatError, artist_slugs, check_slug,
-                       clean_page_props, extract_artist, extract_episode, find_props,
-                       is_slug)
+from common import (ARTIST_URL, ARTIST_URL_RE, BASE, HOME_URL, RawFileError, check_slug, is_slug, iter_json,
+                    now_iso, parse_time, read_json, stamp, write_json)
+from fetch import Fetcher, FetchError, RobotsDisallowed, user_agent
+from page_data import (PageFormatError, artist_slugs, clean_page_props, extract_artist, extract_episode,
+                       find_props)
 
-ROOT = Path(__file__).resolve().parent  # data paths default to the project folder (review K5)
 SITEMAP_URL = f"{BASE}/sitemaps/sitemap-triplejunearthed-0.xml.gz"
-HOME_URL = f"{BASE}/triplejunearthed"
-ARTIST_URL = f"{BASE}/triplejunearthed/artist/{{slug}}"
 # /triplejunearthed/programs/<program>/[<show-slug>/]<episode id>
 EPISODE_RE = re.compile(r"/triplejunearthed/programs/([a-z0-9-]+)/(?:([a-z0-9-]+)/)?(\d+)/?$")
 # Sitemap groups ("<program>/<show-slug>") whose pages have tracklists (checked Dec 2026).
@@ -87,10 +85,6 @@ REFRESH_TIERS = [(60, 28), (180, 75)]
 REFRESH_DORMANT_DAYS = 365
 POPULAR_REFRESH_DAYS = 7  # a popular track or track of the day refetches if our copy is older
 MISSING_RECHECK_DAYS = 365  # 404'd slugs are tried again after this long
-
-
-def stamp():
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
 # --- State ------------------------------------------------------------------
@@ -407,15 +401,6 @@ def cmd_episodes(state, fetcher, args):
 
 # --- Recrawl planning (offline) -------------------------------------------
 
-def parse_time(s):
-    if not s:
-        return None
-    try:
-        return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
 def iter_raw(folder):
     return iter_json(sorted(Path(folder).rglob("*.json")))
 
@@ -427,16 +412,15 @@ def artist_summaries(state):
     for p, rec in iter_raw(state.raw / "artists"):
         h = history.read_history(state.raw, p.stem)
         k = history.known(rec, h)
-        pp = rec.get("pageProps") or {}
         dates = [parse_time(t.get("uploadedOn")) for t in history.shown_tracks(rec)]
-        dates += [parse_time(r.get("reviewedOn")) for r in (pp.get("reviewsOnArtist") or {}).get("reviews") or []]
+        dates += [parse_time(r.get("reviewedOn")) for r in common.reviews(rec)]
         for f in h.get("fetches") or []:
             dates += [parse_time(t.get("uploadedOn")) for t in f.get("droppedTracks") or []]
             dates += [parse_time(r.get("reviewedOn")) for r in f.get("droppedReviews") or []]
         dates = [d for d in dates if d]
         out[p.stem] = {"crawledAt": parse_time(rec.get("crawledAt")), "known": k,
                        "active": max(dates) if dates else None, "gone": history.is_gone(h),
-                       "reviewsByUser": pp.get("reviewsByUser")}
+                       "reviewsByUser": common.page_props(rec).get("reviewsByUser")}
     return out
 
 
@@ -725,8 +709,8 @@ def cmd_status(state, args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["status", "rebuild", "due", "sitemap", "homepage", "episodes", "artists"])
-    ap.add_argument("--raw", default=str(ROOT / "data" / "raw"), help="raw data folder (default data/raw)")
-    ap.add_argument("--state", default=str(ROOT / "data" / "state" / "crawl.json"),
+    ap.add_argument("--raw", default=str(common.RAW), help="raw data folder (default data/raw)")
+    ap.add_argument("--state", default=str(common.STATE),
                     help="state file (default data/state/crawl.json)")
     ap.add_argument("--delay", type=float, default=15.0, help="minimum seconds between requests (min 15)")
     ap.add_argument("--contact", default="", help="contact URL or email for the User-Agent")

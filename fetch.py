@@ -1,5 +1,5 @@
 """
-Polite HTTP fetching and file helpers shared by the scrapers.
+Polite HTTP fetching, shared by the scrapers (files and URLs are in common.py).
 
 Crawling rules (see CLAUDE.md): at least 15 seconds between requests plus jitter,
 respect robots.txt, back off on 429/5xx, and let callers stop after repeated failures.
@@ -9,16 +9,15 @@ Standard library only.
 import datetime as dt
 import email.utils
 import http.client
-import json
 import random
 import sys
 import time
 import urllib.error
 import urllib.request
 import urllib.robotparser
-from pathlib import Path
 
-BASE = "https://www.abc.net.au"
+from common import BASE
+
 MIN_DELAY = 15.0
 RETRY_STATUSES = (429, 500, 502, 503, 504)
 MAX_RETRY_AFTER = 30 * 60  # a site asking for a longer wait than this gets it: we stop
@@ -56,47 +55,9 @@ def retry_after(headers, now=None):
     return max(0, (when - (now or dt.datetime.now(dt.timezone.utc))).total_seconds())
 
 
-def now_iso():
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-
-
 def user_agent(name, contact=""):
     ua = f"UnearthedExplorer-{name}/0.2 (research crawl; 1 req/15s"
     return ua + (f"; contact: {contact})" if contact else ")")
-
-
-def write_json(path, obj):
-    """Write JSON atomically, so an interrupted run never leaves a half-written file."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
-
-
-class RawFileError(Exception):
-    """A saved JSON file can't be read: cut short, not UTF-8, not JSON, or not an object."""
-
-
-def read_json(path):
-    """A saved JSON object (raw record, history, snapshot), or RawFileError."""
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
-        raise RawFileError(f"{path}: {e}") from e
-    if not isinstance(data, dict):
-        raise RawFileError(f"{path}: not a JSON object")
-    return data
-
-
-def iter_json(paths):
-    """(path, data) for each file that reads; the others are reported and skipped, so
-    one bad file never stops a build or a scan (review C7)."""
-    for p in paths:
-        try:
-            yield p, read_json(p)
-        except RawFileError as e:
-            print(f"  skipping unreadable {e}", flush=True)
 
 
 class Fetcher:

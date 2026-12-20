@@ -94,17 +94,6 @@ class SlugTest(unittest.TestCase):
     """Slugs become file names and URLs (review S3)."""
     HOSTILE = ("../state/crawl", "..", "a/b", "a\\b", "Moss", "x" * 101, "", "a.b", "a b", None, 7)
 
-    def test_valid_slugs(self):
-        for s in ("moss-arcade", "a", "-brycen9", "zz-top-99", "x" * 100):
-            self.assertTrue(pd.is_slug(s), s)
-            self.assertEqual(pd.check_slug(s), s)
-
-    def test_anything_else_is_rejected(self):
-        for s in self.HOSTILE:
-            self.assertFalse(pd.is_slug(s), s)
-            with self.assertRaises(ValueError):
-                pd.check_slug(s)
-
     def test_hostile_slugs_in_page_data_are_dropped(self):
         obj = {"tracks": [{"artist": {"slug": s}} for s in self.HOSTILE],
                "reviews": [{"reviewer": {"userType": "artist", "slug": s}} for s in self.HOSTILE],

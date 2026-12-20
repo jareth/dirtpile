@@ -9,7 +9,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from fetch import iter_json
+import common
+from common import iter_json, split_list
 
 
 def filled(v):
@@ -18,15 +19,6 @@ def filled(v):
     if isinstance(v, (str, list, dict)):
         return len(v.strip() if isinstance(v, str) else v) > 0
     return True
-
-
-def split_list(v):
-    """Tags/soundsLike/members are comma-separated strings; tolerate lists too."""
-    if not v:
-        return []
-    if isinstance(v, list):
-        return [str(x).strip() for x in v if str(x).strip()]
-    return [s.strip() for s in str(v).split(",") if s.strip()]
 
 
 def pct(n, d):
@@ -39,9 +31,8 @@ def top(counter, n=25):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    root = Path(__file__).resolve().parent  # the project folder, wherever it's run from
-    ap.add_argument("--raw", default=str(root / "data" / "raw"))
-    ap.add_argument("--out", default=str(root / "data" / "report.md"))
+    ap.add_argument("--raw", default=str(common.RAW))
+    ap.add_argument("--out", default=str(common.ROOT / "data" / "report.md"))
     args = ap.parse_args(argv)
 
     files = sorted((Path(args.raw) / "artists").glob("*.json"))

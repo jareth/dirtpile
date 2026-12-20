@@ -27,15 +27,14 @@ import sys
 import urllib.parse
 from datetime import datetime, timezone
 
+import common
 import history
-from fetch import iter_json
-from page_data import ARTIST_URL_RE, is_slug
+from common import ARTIST_URL_RE, is_slug, iter_json, norm_space, parse_time, split_list, write_text
 
 # From the project folder, not the current one: run from elsewhere, relative paths found
 # no artists and wrote an empty build that deploy.py would have published (review K5).
-ROOT = os.path.dirname(os.path.abspath(__file__))
-RAW = os.path.join(ROOT, "data", "raw")
-OUT = os.path.join(ROOT, "data", "build")
+RAW = str(common.RAW)
+OUT = str(common.ROOT / "data" / "build")
 UNEARTHED = "https://www.abc.net.au/triplejunearthed/artist/"
 
 RELATED_PER_ARTIST = 24
@@ -114,19 +113,6 @@ def web_link(value):
             or any(c.isspace() or c in '"<>\\`' for c in value):
         return None
     return value
-
-
-def norm_space(s):
-    return re.sub(r"\s+", " ", s).strip()
-
-
-def split_list(text):
-    """Split a free-text list (tags, Sounds Like) into items."""
-    if not text:
-        return []
-    if isinstance(text, list):
-        text = ",".join(x if isinstance(x, str) else x.get("name", "") for x in text)
-    return [x for x in (norm_space(p) for p in re.split(r"[,;/|\n]+", text)) if x]
 
 
 # Lead-in words people put before their Sounds Like list.
@@ -231,15 +217,6 @@ def genre_name(code):
     return GENRE_NAMES.get(code, code.replace("_", " ").title())
 
 
-def parse_date(s):
-    if not s:
-        return None
-    try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-
-
 def review_dates(reviews, dropped=(), homepage=()):
     """Dates of every review we know of for an artist, each counted once.
 
@@ -254,9 +231,9 @@ def review_dates(reviews, dropped=(), homepage=()):
         if key in seen or r.get("id") in by_id:
             continue
         seen.add(key)
-        by_id[r.get("id")] = parse_date(r.get("reviewedOn"))
+        by_id[r.get("id")] = parse_time(r.get("reviewedOn"))
     for r in dropped:
-        by_id.setdefault(r.get("id"), parse_date(r.get("reviewedOn")))
+        by_id.setdefault(r.get("id"), parse_time(r.get("reviewedOn")))
     return [d for d in by_id.values() if d]
 
 
@@ -313,7 +290,7 @@ def load_airplay():
         seen.add(rec.get("episodeId"))
         doc = (rec.get("data") or {}).get("documentProps") or {}
         tl = doc.get("tracklistPrepared") or {}
-        when = parse_date(tl.get("from") or (doc.get("datelinePrepared") or {}).get("publishedDate"))
+        when = parse_time(tl.get("from") or (doc.get("datelinePrepared") or {}).get("publishedDate"))
         for item in tl.get("items") or []:
             m = ARTIST_URL_RE.search(item.get("unearthedUrl") or "")
             if not m or not is_slug(m.group(1)):
@@ -535,7 +512,7 @@ def build(now=None):
         # Every track we know of: shown now, shown on an earlier fetch, or on the homepage.
         known_tracks = tracks + [t for f in fetches for t in f.get("droppedTracks") or []] + \
             list(home_tracks.get(slug, {}).values())
-        uploads = [d for d in (parse_date(t.get("uploadedOn")) for t in known_tracks) if d]
+        uploads = [d for d in (parse_time(t.get("uploadedOn")) for t in known_tracks) if d]
         played_on = sorted({s for t in tracks for s in (t.get("playedOn") or [])})
         pl = plays.get(slug, [])
         pl_dates = [d for d, _ in pl if d]
@@ -612,13 +589,6 @@ def shard_of(slug):
 
 def compact(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-
-
-def write_text(path, text):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
 
 
 def freshness(d, now):

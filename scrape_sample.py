@@ -15,15 +15,13 @@ Output:
     data/raw/artists/<slug>.json            one file per artist (raw record)
 """
 import argparse
-import datetime as dt
 import sys
 from pathlib import Path
 
-from fetch import BASE, Fetcher, FetchError, RobotsDisallowed, now_iso, user_agent, write_json
-from page_data import PageFormatError, clean_page_props, extract_artist, find_props, is_slug
-
-HOME_URL = f"{BASE}/triplejunearthed"
-ARTIST_URL = f"{BASE}/triplejunearthed/artist/{{slug}}"
+import common
+from common import ARTIST_URL, HOME_URL, is_slug, now_iso, stamp, write_json
+from fetch import Fetcher, FetchError, RobotsDisallowed, user_agent
+from page_data import PageFormatError, clean_page_props, extract_artist, find_props
 TRACKS_PER_PAGE = 20
 
 
@@ -32,7 +30,7 @@ def main():
     ap.add_argument("--pages", type=int, default=None,
                     help="UI pages of 20 tracks to sample (default: all tracks on the homepage)")
     ap.add_argument("--delay", type=float, default=15.0, help="minimum seconds between requests (default 15)")
-    ap.add_argument("--out", default=str(Path(__file__).resolve().parent / "data" / "raw"),
+    ap.add_argument("--out", default=str(common.RAW),
                     help="output folder (default data/raw)")
     ap.add_argument("--contact", default="", help="contact URL or email to include in the User-Agent")
     ap.add_argument("--force", action="store_true", help="re-fetch artists that already have a file")
@@ -55,8 +53,7 @@ def main():
         sys.exit("No discoverTracks on the homepage; structure may have changed.")
 
     tracks = discover if args.pages is None else discover[:args.pages * TRACKS_PER_PAGE]
-    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    write_json(out / "homepage" / f"{stamp}.json", {
+    write_json(out / "homepage" / f"{stamp()}.json", {
         "crawledAt": now_iso(),
         "url": HOME_URL,
         **home_meta,

@@ -19,8 +19,8 @@ No review text, ratings or fans' names are kept here.
 import re
 from pathlib import Path
 
-from fetch import RawFileError, now_iso, read_json, write_json
-from page_data import check_slug
+import common
+from common import RawFileError, check_slug, now_iso, read_json, write_json
 
 # Profile fields worth noting when they change between fetches.
 WATCHED_FIELDS = ["profileName", "region", "stateId", "genres", "tags", "soundsLike", "summary",
@@ -55,21 +55,8 @@ def norm_title(t):
     return re.sub(r"[^a-z0-9]+", "", (t or "").lower())
 
 
-def _profile(rec):
-    return ((rec or {}).get("pageProps") or {}).get("profile") or {}
-
-
-def _reviews(rec, key):
-    return (((rec or {}).get("pageProps") or {}).get(key) or {}).get("reviews") or []
-
-
-def _total(rec, key):
-    r = ((rec or {}).get("pageProps") or {}).get(key) or {}
-    return (r.get("pagination") or {}).get("total", len(r.get("reviews") or []))
-
-
 def shown_tracks(rec):
-    p = _profile(rec)
+    p = common.profile(rec)
     pick = p.get("artistPick")
     pick = pick if isinstance(pick, list) else [pick] if pick else []
     seen, out = set(), []
@@ -102,20 +89,20 @@ def _review_by_user_summary(r):
 
 def fetch_entry(old, new):
     """History entry for fetching `new`, compared with the previous record `old` (or None)."""
-    p = _profile(new)
+    p = common.profile(new)
     entry = {"crawledAt": (new or {}).get("crawledAt") or now_iso(), "status": 200,
              "lastModified": p.get("lastModified"), "tracks": len(shown_tracks(new)),
-             "reviewsTotal": _total(new, "reviewsOnArtist"),
-             "reviewsByUserTotal": _total(new, "reviewsByUser")}
+             "reviewsTotal": common.review_total(new, "reviewsOnArtist"),
+             "reviewsByUserTotal": common.review_total(new, "reviewsByUser")}
     if old:
-        op = _profile(old)
+        op = common.profile(old)
         entry["changed"] = [f for f in WATCHED_FIELDS if op.get(f) != p.get(f)]
         now_ids = {t["id"] for t in shown_tracks(new)}
         entry["droppedTracks"] = [_track_summary(t) for t in shown_tracks(old) if t["id"] not in now_ids]
         for key, out, summary in (("reviewsOnArtist", "droppedReviews", _review_summary),
                                   ("reviewsByUser", "droppedReviewsByUser", _review_by_user_summary)):
-            now_r = {r.get("id") for r in _reviews(new, key)}
-            entry[out] = [summary(r) for r in _reviews(old, key) if r.get("id") not in now_r]
+            now_r = {r.get("id") for r in common.reviews(new, key)}
+            entry[out] = [summary(r) for r in common.reviews(old, key) if r.get("id") not in now_r]
     return entry
 
 
@@ -152,7 +139,7 @@ def known(rec, history):
     current record plus everything history says has dropped off."""
     tracks = {t["id"] for t in shown_tracks(rec)}
     titles = {norm_title(t.get("title")) for t in shown_tracks(rec)}
-    reviews = {r.get("id") for r in _reviews(rec, "reviewsOnArtist")}
+    reviews = {r.get("id") for r in common.reviews(rec, "reviewsOnArtist")}
     for f in (history or {}).get("fetches") or []:
         for t in f.get("droppedTracks") or []:
             tracks.add(t.get("id"))

@@ -27,7 +27,7 @@ scraper  ->  raw JSON (source of truth)  ->  build step  ->  search index  ->  w
 - **Raw JSON is the source of truth.** No relational database. One file per artist, saved
   exactly as the site provides it.
 - **Unreadable raw files (decided 20 Dec, review C7):** every script reads saved JSON
-  through `fetch.read_json`. The build, the report and recrawl planning report a bad
+  through `common.read_json`. The build, the report and recrawl planning report a bad
   file and carry on without it. The crawler never fetches over a record or history it
   can't read, since fetching would replace raw data that can't be rebuilt: it notes the
   artist as failing (see `status`) until the file is moved aside.
@@ -317,11 +317,17 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
   finding linked artists.
 - **Slugs (validated since 20 Dec):** a slug is 1 to 100 of `a-z`, `0-9` and `-`, and
   may start with a hyphen (`-moss-arcade`). Slugs become file names and URLs, so
-  `page_data.is_slug()` filters every slug read from page data. `crawl.py` and
+  `common.is_slug()` filters every slug read from page data. `crawl.py` and
   `history.py` refuse to build a path from anything else, and `build.py` leaves invalid
   ones out of the index. Invalid slugs in the state file are dropped on load.
-- `fetch.py`: the polite fetcher (robots.txt, 15s+ delay with jitter, back-off) and
-  atomic JSON writes, shared by both scrapers. It raises `RobotsDisallowed` and, once
+- `common.py` (20 Dec, review Q1): what every script shares, so each exists once:
+  project paths, the site's URLs, slug checks, times (`now_iso`, `stamp`, one date
+  parser), saved files (`write_json` and `write_text`, atomic; `read_json` and
+  `iter_json`), lookups into a raw artist record, and `split_list` (the report now splits
+  lists the way the build does). `deploy.py` keeps its own list of publishable fields on
+  purpose, as an allowlist a new build field has to be added to.
+- `fetch.py`: the polite fetcher (robots.txt, 15s+ delay with jitter, back-off), shared
+  by both scrapers. It raises `RobotsDisallowed` and, once
   retries run out, `FetchError`; timeouts and dropped connections are retried.
 - `build.py`: the build step (offline, about 25s for 7,800 artists). Reads the raw
   artists and episodes and writes the site's files (see "Site data files" below).
@@ -367,7 +373,8 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   failures vs. bugs), `test_build.py` (normalising, related artists, the site files,
   deterministic builds, links, an empty build, unreadable raw files), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
-  `--dist`, the CSP), `test_report.py` and `test_scrape_sample.py`.
+  `--dist`, the CSP), `test_common.py` (the shared helpers), `test_report.py` and
+  `test_scrape_sample.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with
   the start box open, explore, explore filtered, explore with no results, an artist, an
   artist with a very long name, a linked-only artist) at desktop (1280px) and mobile

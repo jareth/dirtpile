@@ -17,11 +17,6 @@ from tests import fixtures as fx
 
 
 class TextTest(unittest.TestCase):
-    def test_split_list(self):
-        self.assertEqual(build.split_list("a, b;c / d|e\n f,, "), ["a", "b", "c", "d", "e", "f"])
-        self.assertEqual(build.split_list([{"name": "x"}, "y"]), ["x", "y"])
-        self.assertEqual(build.split_list(None), [])
-
     def test_norm_tag(self):
         place = build.build_place_words({("Sunshine Coast", "qld")})
         self.assertEqual(build.norm_tag("#Hip-Hop", place), "hip hop")
@@ -400,8 +395,6 @@ class EdgeCaseTest(unittest.TestCase):
         d = self.docs["a-one"]
         self.assertEqual(d["latestUpload"], fx.iso(9)[:10])
         self.assertEqual(set(d["links"]), {"bandcamp"})
-        self.assertIsNone(build.parse_date(""))
-        self.assertIsNone(build.parse_date("2026-13-45"))
 
 
 if __name__ == "__main__":
