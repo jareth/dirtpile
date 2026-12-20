@@ -615,8 +615,11 @@ once the artist is refetched:
 | reviewed | another artist's page shows a review of their track posted after our fetch |
 | age | last activity (upload or review) within 60 days: every 28 days; within 180 days: every 75 days; otherwise yearly |
 
-404'd slugs go back in the queue after a year. An artist that 404s on a recrawl keeps
-its raw file, gets a 404 entry in its history, and is left out of the build.
+404s are kept in the state file, apart by kind since 21 Dec (review Q3; an older
+`missing` list is split when the state loads): `missing_artists` (slug and time, for
+artists never saved), which go back in the queue after a year, and `missing_episodes`
+(episode URL and time), which aren't asked for again. An artist that 404s on a recrawl
+keeps its raw file, gets a 404 entry in its history, and is left out of the build.
 
 **History** (`data/raw/history/<slug>.json`, written by `history.py`): one entry per
 fetch, with the fetch date, `lastModified`, counts (tracks shown, total reviews, total
@@ -624,7 +627,9 @@ reviews written), which profile fields changed, and what dropped off since the p
 fetch: tracks (id, title, dates, genres) and reviews (id, date, track, reviewer type,
 reviewer slug for artists only). No review text, ratings or fans' names. It's raw data,
 since it can't be rebuilt once a record is overwritten. Artists saved before 19 Dec get
-a seed entry from the old record on their first recrawl.
+a seed entry from the old record on their first recrawl. A fetch's entry is written
+before its raw file, so if the run stops between the two, the next fetch replaces the
+entry for the file that was never saved (21 Dec, review C5).
 
 `build.py` merges history and homepage snapshots into each artist: known tracks (titles,
 latest upload), review dates for freshness (deduplicated by id) and artist review links.

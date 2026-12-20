@@ -52,6 +52,24 @@ class FileTest(unittest.TestCase):
             self.assertTrue(history.is_gone(history.load_history(raw, "moss-arcade")))
             self.assertTrue((Path(raw) / "history" / "moss-arcade.json").exists())
 
+    def test_entry_for_a_fetch_never_saved_is_replaced(self):
+        """Review C5: stopped after the history write but before the record write, the
+        next fetch must not report the same dropped track twice."""
+        with tempfile.TemporaryDirectory() as raw:
+            saved = record(tracks=[fx.track("t1", "A", 10)], crawled_days_ago=9)
+            history.record_fetch(raw, "moss-arcade", None, saved)
+            history.record_fetch(raw, "moss-arcade", saved, record(crawled_days_ago=5))  # record never written
+            history.record_fetch(raw, "moss-arcade", saved, record(crawled_days_ago=1))
+            fetches = history.load_history(raw, "moss-arcade")["fetches"]
+            self.assertEqual([f["crawledAt"] for f in fetches], [fx.iso(9), fx.iso(1)])
+            self.assertEqual([t["id"] for f in fetches for t in f.get("droppedTracks", [])], ["t1"])
+            # A 404 after a stray entry replaces it the same way; a 404 entry itself stays.
+            history.record_fetch(raw, "moss-arcade", record(crawled_days_ago=1), record(crawled_days_ago=0))
+            history.record_gone(raw, "moss-arcade", record(crawled_days_ago=1))
+            history.record_gone(raw, "moss-arcade", record(crawled_days_ago=1))
+            statuses = [f["status"] for f in history.load_history(raw, "moss-arcade")["fetches"]]
+            self.assertEqual(statuses, [200, 200, 404, 404])
+
     def test_gone_with_no_record_or_history(self):
         """A 404 for an artist never saved: history is just the 404."""
         with tempfile.TemporaryDirectory() as d:

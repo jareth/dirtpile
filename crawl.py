@@ -147,7 +147,8 @@ class State:
     queue:   slug -> {"found": time, "via": where it was first seen}, in discovery order
     recrawl: slug -> {"since": time first due, "reasons": [...], "triggered": bool};
              saved artists due a refetch, replaced by each plan_recrawls()
-    missing: slug or episode URL -> time of the 404
+    missing_artists:  slug -> time of the 404 (for artists never saved)
+    missing_episodes: episode URL -> time of the 404
     failed:  slug or episode URL -> {"count": n, "error": last error}
     exhausted: sitemap group -> episode id; that group's pages at or below this id are
              skipped, after EMPTY_PAGES_TO_STOP_GROUP newer pages in a row had no plays
@@ -167,7 +168,11 @@ class State:
                 f"`py crawl.py rebuild` to queue every artist the raw files mention again; the "
                 f"404s and failures it recorded will be tried again.") from e
         self.queue = data.get("queue", {})
-        self.missing = data.get("missing", {})
+        self.missing_artists = data.get("missing_artists", {})
+        self.missing_episodes = data.get("missing_episodes", {})
+        # Before 21 Dec both were one "missing", told apart by a "/" in the key (review Q3).
+        for key, when in (data.get("missing") or {}).items():
+            (self.missing_episodes if "/" in key else self.missing_artists).setdefault(key, when)
         self.failed = data.get("failed", {})
         self.exhausted = data.get("exhausted", {})
         self.recrawl = data.get("recrawl", {})
@@ -181,7 +186,8 @@ class State:
 
     def save(self):
         write_json(self.path, {"updatedAt": now_iso(), "queue": self.queue,
-                               "recrawl": self.recrawl, "missing": self.missing,
+                               "recrawl": self.recrawl, "missing_artists": self.missing_artists,
+                               "missing_episodes": self.missing_episodes,
                                "failed": self.failed, "exhausted": self.exhausted})
 
     def artist_path(self, slug):
@@ -193,7 +199,7 @@ class State:
     def enqueue(self, slugs, via):
         added = 0
         for slug in sorted(s for s in slugs if is_slug(s)):
-            if slug in self.queue or slug in self.missing or self.artist_path(slug).exists():
+            if slug in self.queue or slug in self.missing_artists or self.artist_path(slug).exists():
                 continue
             self.queue[slug] = {"found": now_iso(), "via": via}
             added += 1
@@ -341,7 +347,7 @@ def pending_episodes(state, args):
     todo = [e for e in episodes
             if wanted(e)
             and int(e["id"]) > int(state.exhausted.get(show_key(e), 0))
-            and e["url"] not in state.missing
+            and e["url"] not in state.missing_episodes
             and state.failed.get(e["url"], {}).get("count", 0) < MAX_ATTEMPTS_PER_ITEM
             and not episode_path(state, e).exists()]
     todo.sort(key=lambda e: int(e["id"]), reverse=True)  # ids rise over time: newest first
@@ -363,7 +369,7 @@ def cmd_episodes(state, fetcher, args):
         try:
             html = fetcher.get(ep["url"])
             if html is None:
-                state.missing[ep["url"]] = now_iso()
+                state.missing_episodes[ep["url"]] = now_iso()
                 state.save()
                 batch.ok()
                 print(f"{label}: 404", flush=True)
@@ -520,10 +526,10 @@ def due_recrawls(arts, triggers):
 def recheck_missing(state, now):
     """Put 404'd artists back in the queue once MISSING_RECHECK_DAYS have passed."""
     rechecked = 0
-    for slug, when in list(state.missing.items()):
+    for slug, when in list(state.missing_artists.items()):
         w = parse_time(when)
-        if "/" not in slug and w and (now - w).days >= MISSING_RECHECK_DAYS:
-            state.missing.pop(slug)
+        if w and (now - w).days >= MISSING_RECHECK_DAYS:
+            state.missing_artists.pop(slug)
             state.queue.setdefault(slug, {"found": now_iso(), "via": "recheck-404"})
             rechecked += 1
     return rechecked
@@ -611,7 +617,7 @@ def record_missing_artist(state, slug, old):
     if old:
         history.record_gone(state.raw, slug, old)
     else:
-        state.missing[slug] = now_iso()
+        state.missing_artists[slug] = now_iso()
     state.save()
 
 
@@ -705,7 +711,7 @@ def cmd_rebuild(state, args):
         for p, rec in iter_raw(state.raw / folder):
             via = f"{kind}:{p.stem}" if kind != "episode" else f"episode:{p.parent.name}/{p.stem}"
             for slug in artist_slugs(rec) - saved:
-                if slug not in state.missing and slug not in state.queue:
+                if slug not in state.missing_artists and slug not in state.queue:
                     state.queue[slug] = old.get(slug) or {"found": now_iso(), "via": via}
             n += 1
         print(f"  scanned {n} {folder} files")
@@ -731,7 +737,7 @@ def cmd_status(state, args):
         print("Episodes to go:  unknown (no sitemap yet)")
     for group, below in state.exhausted.items():
         print(f"Skipped group:   {group} at id {below} and below (no plays found)")
-    print(f"404s recorded:   {len(state.missing)}")
+    print(f"404s recorded:   {len(state.missing_artists)} artists, {len(state.missing_episodes)} episodes")
     stuck = {k: v for k, v in state.failed.items() if v.get("count", 0) >= MAX_ATTEMPTS_PER_ITEM}
     print(f"Failing:         {len(state.failed)} ({len(stuck)} set aside after {MAX_ATTEMPTS_PER_ITEM} tries)")
     for k, v in list(stuck.items())[:10]:

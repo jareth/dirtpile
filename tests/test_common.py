@@ -81,7 +81,9 @@ class TextAndTimeTest(unittest.TestCase):
         for junk in (None, "", "soon", 42, "2026-13-45"):
             self.assertIsNone(common.parse_time(junk))
         self.assertEqual(common.parse_time("2026-12-01T00:00:00Z"), datetime(2026, 12, 1, tzinfo=timezone.utc))
-        self.assertEqual(common.parse_time("2026-12-01"), datetime(2026, 12, 1))
+        # No timezone: UTC, so it compares with times that have one (review C10).
+        self.assertEqual(common.parse_time("2026-12-01"), datetime(2026, 12, 1, tzinfo=timezone.utc))
+        self.assertLess(common.parse_time("2026-12-01T09:00:00"), common.parse_time("2026-12-01T10:00:00+00:00"))
 
     def test_stamp_is_a_file_name_for_now(self):
         self.assertRegex(common.stamp(), r"^\d{8}T\d{6}Z$")

@@ -478,6 +478,13 @@ class StageTest(unittest.TestCase):
         self.assertEqual((d["reviews"], d["lastReviewed"]), (2, fx.iso(5)[:10]))  # incl. one dropped off
         self.assertNotIn("related", d)
 
+    def test_pick_with_no_title(self):
+        """Review C12: a null title once crashed the build."""
+        a = fx.artist("a", "A", "Perth", "wa", ["indie"], pick={"id": "t", "title": None})["pageProps"]
+        raw = build.Raw(artists={"a": a}, histories={"a": {"fetches": []}}, gone=set(), home_tracks={}, home_reviews={},
+                        plays={}, play_names={}, episodes=0)
+        self.assertIsNone(build.artist_document("a", raw, build.normalise(raw.artists), fx.NOW)["pick"])
+
 
 if __name__ == "__main__":
     unittest.main()

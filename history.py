@@ -106,16 +106,23 @@ def fetch_entry(old, new):
     return entry
 
 
-def first_entry(old):
-    """Entry describing an existing record that predates history files."""
-    return fetch_entry(None, old)
+def _drop_unsaved(h, old):
+    """The history entry is written before the record (the safer order for raw data), so
+    a run stopped between the two leaves an entry for a fetch that was never saved: its
+    crawledAt isn't the saved record's. The next entry compares against the saved record,
+    covering the same changes, so the stray one goes rather than report them twice
+    (review C5)."""
+    f = h["fetches"]
+    if old and f and f[-1].get("status") == 200 and f[-1].get("crawledAt") != old.get("crawledAt"):
+        f.pop()
 
 
 def record_fetch(raw, slug, old, new):
     """Append the entry for a successful fetch. Seeds the file from `old` if needed."""
     h = load_history(raw, slug)
+    _drop_unsaved(h, old)
     if old and not h["fetches"]:
-        h["fetches"].append(first_entry(old))
+        h["fetches"].append(fetch_entry(None, old))  # a record from before history files
     h["fetches"].append(fetch_entry(old, new))
     write_json(history_path(raw, slug), h)
 
@@ -123,8 +130,9 @@ def record_fetch(raw, slug, old, new):
 def record_gone(raw, slug, old):
     """Append a 404 entry: the artist's page no longer exists."""
     h = load_history(raw, slug)
+    _drop_unsaved(h, old)
     if old and not h["fetches"]:
-        h["fetches"].append(first_entry(old))
+        h["fetches"].append(fetch_entry(None, old))  # a record from before history files
     h["fetches"].append({"crawledAt": now_iso(), "status": 404})
     write_json(history_path(raw, slug), h)
 

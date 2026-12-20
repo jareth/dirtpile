@@ -69,10 +69,21 @@ class CrawlCase(unittest.TestCase):
 class StateTest(CrawlCase):
     def test_enqueue_skips_saved_missing_and_queued(self):
         self.save_artist("saved", 1)
-        self.state.missing["gone"] = ago(1)
+        self.state.missing_artists["gone"] = ago(1)
         self.assertEqual(self.state.enqueue({"saved", "gone", "new-a", "new-b"}, "test"), 2)
         self.assertEqual(self.state.enqueue({"new-a"}, "again"), 0)
         self.assertEqual(self.state.queue["new-a"]["via"], "test")
+
+    def test_old_missing_list_is_split_on_load(self):
+        """Review Q3: one "missing" held both slugs and episode URLs."""
+        url = "https://www.abc.net.au/triplej/programs/unearthed/x/123"
+        fx.write_json(self.state_path, {"missing": {"gone-act": ago(3), url: ago(4)}})
+        state = crawl.State(self.raw, self.state_path)
+        self.assertEqual((state.missing_artists, state.missing_episodes), ({"gone-act": ago(3)}, {url: ago(4)}))
+        state.save()
+        saved = json.loads(self.state_path.read_text(encoding="utf-8"))
+        self.assertNotIn("missing", saved)
+        self.assertEqual(crawl.State(self.raw, self.state_path).missing_episodes, {url: ago(4)})
 
     def test_invalid_slugs_never_become_paths(self):
         """Review S3: a slug like ../state/crawl would write outside data/raw/artists."""
@@ -158,7 +169,7 @@ class EpisodesTest(CrawlCase):
 
     def test_pending_skips_done_missing_failed_and_exhausted(self):
         self.save("episodes/tops/5.json", {})
-        self.state.missing[self.urls[3]] = ago(1)                               # id 4
+        self.state.missing_episodes[self.urls[3]] = ago(1)                               # id 4
         self.state.failed[self.urls[2]] = {"count": crawl.MAX_ATTEMPTS_PER_ITEM}  # id 3
         self.state.exhausted["tops/tops"] = "1"
         _, todo = crawl.pending_episodes(self.state, self.args())
@@ -174,7 +185,7 @@ class EpisodesTest(CrawlCase):
             crawl.cmd_episodes(self.state, f, self.args(limit=4))
         self.assertEqual(f.urls, self.urls[4:0:-1])  # ids 5, 4, 3, 2
         self.assertTrue((self.raw / "episodes" / "tops" / "5.json").exists())
-        self.assertIn(self.urls[3], self.state.missing)
+        self.assertIn(self.urls[3], self.state.missing_episodes)
         self.assertEqual(self.state.failed[self.urls[2]]["count"], 1)
         self.assertEqual(set(self.state.queue), {"artist-five", "artist-two"})
         saved = json.loads((self.raw / "episodes" / "tops" / "5.json").read_text(encoding="utf-8"))
@@ -220,8 +231,8 @@ class PlanRecrawlsTest(CrawlCase):
             {"title": "New Song", "unearthedUrl": url + "played"},
             {"title": "Known  song!", "unearthedUrl": url + "quiet2"}]}}}})  # same title, normalised
         self.save_artist("quiet2", 3, tracks=[fx.track("k", "Known Song", 3)])
-        self.state.missing["old-404"] = ago(400)
-        self.state.missing["new-404"] = ago(10)
+        self.state.missing_artists["old-404"] = ago(400)
+        self.state.missing_artists["new-404"] = ago(10)
         with quiet():
             due = crawl.plan_recrawls(self.state)
         reasons = {s: d["reasons"] for s, d in due.items()}
@@ -230,8 +241,8 @@ class PlanRecrawlsTest(CrawlCase):
         self.assertFalse(due["dormant"]["triggered"])
         self.assertTrue(due["uploader"]["triggered"])
         self.assertIn("old-404", self.state.queue)
-        self.assertNotIn("old-404", self.state.missing)
-        self.assertIn("new-404", self.state.missing)
+        self.assertNotIn("old-404", self.state.missing_artists)
+        self.assertIn("new-404", self.state.missing_artists)
         # A replan keeps when each artist first became due.
         since = due["uploader"]["since"]
         with quiet():
@@ -282,7 +293,7 @@ class ArtistsTest(CrawlCase):
         self.assertNotIn("searchConfig", rec["pageProps"])
         self.assertEqual(rec["pageProps"]["profile"]["slug"], "new-one")
         self.assertTrue((self.raw / "artists" / "linked-act.json").exists())  # found and fetched this run
-        self.assertIn("missing-one", self.state.missing)
+        self.assertIn("missing-one", self.state.missing_artists)
         self.assertEqual(self.state.failed["broken"]["count"], 1)
         self.assertEqual(list(self.state.queue), ["broken"])
         self.assertEqual(len(history.load_history(self.raw, "new-one")["fetches"]), 1)
@@ -349,7 +360,7 @@ class RebuildTest(CrawlCase):
     def test_queue_from_raw_files(self):
         fx.write_raw(self.tmp.name, extra=False)
         self.state = crawl.State(Path(self.tmp.name) / "data" / "raw", self.state_path)
-        self.state.missing["not-saved-yet"] = ago(1)
+        self.state.missing_artists["not-saved-yet"] = ago(1)
         with quiet():
             crawl.cmd_rebuild(self.state, Namespace())
         # Referred to by the homepage review, never saved itself.
@@ -491,7 +502,7 @@ class OfflineCommandTest(CrawlCase):
         self.save_artist("a", 1)
         self.save_artist("b", 1)
         self.state.enqueue({"c"}, "t")
-        self.state.missing["gone"] = ago(1)
+        self.state.missing_artists["gone"] = ago(1)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             crawl.cmd_status(self.state, self.args())
@@ -736,10 +747,10 @@ class TriggerTest(unittest.TestCase):
         self.assertEqual(due, {"a": {"reasons": {"age", "played"}, "triggered": True}})
 
     def test_recheck_missing(self):
-        state = mock.Mock(missing={"old": self.day(400), "recent": self.day(10), "https://x/ep/1": self.day(400)},
+        state = mock.Mock(missing_artists={"old": self.day(400), "recent": self.day(10)},
                           queue={})
         self.assertEqual(crawl.recheck_missing(state, self.NOW), 1)
-        self.assertEqual(set(state.missing), {"recent", "https://x/ep/1"})  # episode URLs stay
+        self.assertEqual(set(state.missing_artists), {"recent"})
         self.assertEqual(state.queue["old"]["via"], "recheck-404")
 
 
@@ -771,7 +782,7 @@ class SaveArtistTest(CrawlCase):
         self.state.recrawl = {"was-here": {"reasons": ["age"]}}
         crawl.record_missing_artist(self.state, "never-here", None)
         crawl.record_missing_artist(self.state, "was-here", old)
-        self.assertEqual(set(self.state.missing), {"never-here"})
+        self.assertEqual(set(self.state.missing_artists), {"never-here"})
         self.assertEqual((self.state.queue, self.state.recrawl), ({}, {}))
         self.assertTrue(history.is_gone(history.load_history(self.raw, "was-here")))
 

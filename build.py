@@ -592,7 +592,7 @@ def artist_document(slug, raw, styles, now):
         "tags": sorted(styles.tags[slug], key=lambda t: (styles.tag_df[t], t)),
         "soundsLike": sorted((styles.ref_name.get(k, k) for k in styles.refs[slug]), key=str.lower),
         "summary": norm_space(p.get("summary") or "")[:300],
-        "pick": (pick or {}).get("title", "").strip() or None,
+        "pick": ((pick or {}).get("title") or "").strip() or None,  # title may be null (review C12)
         "latestUpload": day(max(uploads)) if uploads else None,
         "playedOn": sorted({s for t in tracks for s in (t.get("playedOn") or [])}),
         "plays": len(pl),

@@ -52,13 +52,15 @@ def stamp():
 
 
 def parse_time(s):
-    """A date or time from the site or our own files, or None if it isn't one."""
+    """A date or time from the site or our own files, or None if it isn't one. One
+    without a timezone is taken as UTC, so it compares with the rest (review C10)."""
     if not s:
         return None
     try:
-        return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        t = dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
     except ValueError:
         return None
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
 
 
 # --- Saved files -------------------------------------------------------------
