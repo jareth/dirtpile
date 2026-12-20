@@ -7,10 +7,12 @@ import json
 import tempfile
 import unittest
 from argparse import Namespace
+from unittest import mock
 from pathlib import Path
 
 import crawl
 import history
+from fetch import FetchError
 from tests import fixtures as fx
 from tests.test_page_data import next_data_page
 
@@ -162,7 +164,7 @@ class EpisodesTest(CrawlCase):
         page = lambda slug: next_data_page({"data": {"documentProps": {"tracklistPrepared": {"items": [
             {"title": "x", "unearthedUrl": f"https://www.abc.net.au/triplejunearthed/artist/{slug}"}]}}}})
         f = FakeFetcher({self.urls[4]: page("artist-five"), self.urls[3]: None,
-                         self.urls[2]: RuntimeError("boom"), self.urls[1]: page("artist-two"),
+                         self.urls[2]: FetchError("HTTP 500"), self.urls[1]: page("artist-two"),
                          self.urls[0]: page("artist-two")})
         with quiet():
             crawl.cmd_episodes(self.state, f, self.args(limit=4))
@@ -271,7 +273,7 @@ class ArtistsTest(CrawlCase):
         self.state.queue = {"new-one": {}, "missing-one": {}, "broken": {}}
         linked = {"reviewsByUser": {"reviews": [{"track": {"artist": {"slug": "linked-act"}}}]}}
         self.run_artists({"new-one": self.page("new-one", **linked), "missing-one": None,
-                          "broken": RuntimeError("bad page"), "linked-act": self.page("linked-act")})
+                          "broken": FetchError("HTTP 503"), "linked-act": self.page("linked-act")})
         rec = json.loads((self.raw / "artists" / "new-one.json").read_text(encoding="utf-8"))
         self.assertNotIn("searchConfig", rec["pageProps"])
         self.assertEqual(rec["pageProps"]["profile"]["slug"], "new-one")
@@ -292,6 +294,39 @@ class ArtistsTest(CrawlCase):
         self.assertTrue(history.is_gone(history.load_history(self.raw, "removed")))
         self.assertTrue((self.raw / "artists" / "removed.json").exists())  # the record is kept
         self.assertEqual(self.state.recrawl, {})
+
+    # Review C1, C2: only the site's failures count against an item. A local problem or
+    # a bug stops the run with its own error, with the state saved and nothing marked.
+    def test_locked_file_is_not_a_robots_block_or_a_site_failure(self):
+        self.state.queue = {"new-one": {}}
+        with mock.patch.object(crawl, "write_json", side_effect=PermissionError(13, "file in use")):
+            with self.assertRaises(PermissionError):
+                self.run_artists({"new-one": self.page("new-one")})
+        self.assertEqual(self.state.failed, {})
+        self.assertIn("new-one", self.state.queue)
+
+    def test_bug_is_not_counted_as_a_site_failure(self):
+        self.state.queue = {"a": {}, "b": {}}
+        with mock.patch.object(crawl.history, "record_fetch", side_effect=KeyError("fetches")):
+            with self.assertRaises(KeyError):
+                f = self.run_artists({"a": self.page("a"), "b": self.page("b")})
+        self.assertEqual(self.state.failed, {})
+
+    def test_malformed_page_is_a_site_failure(self):
+        """Review C8: a page whose data breaks the parser is recorded, not a crash."""
+        self.state.queue = {"odd": {}, "fine": {}}
+        broken = next_data_page({"profile": ["not", "a", "dict"]})
+        self.run_artists({"odd": broken, "fine": self.page("fine")})
+        self.assertEqual(self.state.failed["odd"]["count"], 1)
+        self.assertTrue((self.raw / "artists" / "fine.json").exists())
+
+    def test_site_asking_us_to_go_away_stops_the_run(self):
+        self.state.queue = {"a": {}, "b": {}}
+        f = None
+        with self.assertRaises(FetchError):
+            f = self.run_artists({"a": FetchError("HTTP 429", 429, stop_run=True), "b": self.page("b")})
+        self.assertFalse((self.raw / "artists" / "b.json").exists())
+        self.assertEqual(self.state.failed, {})
 
     def test_items_set_aside_after_max_attempts(self):
         self.state.queue = {"stuck": {}}
@@ -315,6 +350,55 @@ class RebuildTest(CrawlCase):
             crawl.cmd_rebuild(self.state, Namespace())
         # Referred to by the homepage review, never saved itself.
         self.assertEqual(set(self.state.queue), {"unsaved-act"})
+
+
+
+class LockTest(CrawlCase):
+    """Review C6: one crawl command at a time."""
+
+    def test_second_run_stops_with_the_first_runs_process_id(self):
+        lock = self.state_path.with_suffix(".lock")
+        with crawl.CrawlLock(lock):
+            with self.assertRaises(SystemExit) as e:
+                with crawl.CrawlLock(lock):
+                    self.fail("got the lock twice")
+            self.assertIn(str(crawl.os.getpid()), str(e.exception))
+        with crawl.CrawlLock(lock):  # free again once the first is done
+            pass
+
+    def test_lock_is_freed_when_a_run_fails(self):
+        lock = self.state_path.with_suffix(".lock")
+        with self.assertRaises(KeyError):
+            with crawl.CrawlLock(lock):
+                raise KeyError("bug")
+        with crawl.CrawlLock(lock):
+            pass
+
+    def main(self, *argv):
+        with mock.patch("sys.argv", ["crawl.py", *argv, "--raw", str(self.raw), "--state", str(self.state_path)]), \
+                mock.patch.object(crawl, "Fetcher", return_value=mock.Mock(requests=0)), quiet():
+            crawl.main()
+
+    def test_commands_take_the_lock_but_status_does_not(self):
+        with crawl.CrawlLock(self.state_path.with_suffix(".lock")):
+            self.main("status")
+            for command in ("rebuild", "due", "artists"):
+                with self.assertRaises(SystemExit, msg=command) as e:
+                    self.main(command)
+                self.assertIn("Another crawl command is running", str(e.exception))
+
+    def test_robots_refusal_stops_the_run_with_state_saved(self):
+        with mock.patch.object(crawl, "cmd_artists", side_effect=crawl.RobotsDisallowed("robots.txt disallows x")):
+            with self.assertRaises(SystemExit) as e:
+                self.main("artists")
+        self.assertIn("robots.txt disallows x", str(e.exception))
+        self.assertTrue(self.state_path.exists())
+
+    def test_bug_stops_the_run_with_a_traceback_and_state_saved(self):
+        with mock.patch.object(crawl, "cmd_artists", side_effect=ZeroDivisionError("bug")):
+            with self.assertRaises(ZeroDivisionError):
+                self.main("artists")
+        self.assertTrue(self.state_path.exists())
 
 
 if __name__ == "__main__":

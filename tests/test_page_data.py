@@ -107,3 +107,24 @@ class SlugTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MalformedPageTest(unittest.TestCase):
+    """Review C8: whatever a malformed page breaks, the error is PageFormatError."""
+
+    def test_parsing_errors_are_page_format_errors(self):
+        from page_data import PageFormatError, extract_artist, extract_episode, find_props
+        bad_json = '<script id="__NEXT_DATA__" type="application/json">{not json</script>'
+        no_page_props = '<script id="__NEXT_DATA__" type="application/json">{"props": {}}</script>'
+        cases = [
+            (find_props, (bad_json, "profile")),
+            (find_props, (no_page_props, "profile")),
+            (extract_artist, (next_data_page({"profile": ["a", "list"]}), "x")),
+            (extract_episode, (next_data_page({"documentProps": {"tracklistPrepared": ["a", "list"]}}),)),
+            (extract_episode, (next_data_page({"documentProps": "text"}),)),
+        ]
+        for fn, args in cases:
+            with self.assertRaises(PageFormatError, msg=f"{fn.__name__}{args!r:.80}") as e:
+                fn(*args)
+            if not str(e.exception).startswith(("No ", "Found ", "Episode ")):
+                self.assertIsNotNone(e.exception.__cause__)

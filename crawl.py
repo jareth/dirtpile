@@ -23,7 +23,9 @@ then age refreshes. Each fetch appends to
 data/raw/history/<slug>.json (see history.py).
 
 Run only one command at a time: each keeps the state in memory and saves it after every
-request, so two runs overwrite each other's changes.
+request, so two runs would overwrite each other's changes. Every command but `status`
+takes a lock (data/state/crawl.lock), so a second run stops at once with the first one's
+process ID. The lock belongs to the process: if a run is killed, it goes with it.
 
 Commands (network ones wait 15s+ between requests):
     py crawl.py status                       queue and file counts (offline)
@@ -49,13 +51,14 @@ import argparse
 import datetime as dt
 import gzip
 import json
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
 import history
-from fetch import BASE, Fetcher, now_iso, user_agent, write_json
+from fetch import BASE, Fetcher, FetchError, RobotsDisallowed, now_iso, user_agent, write_json
 from page_data import (ARTIST_URL_RE, PageFormatError, artist_slugs, check_slug,
                        clean_page_props, extract_artist, extract_episode, find_props,
                        is_slug)
@@ -90,6 +93,51 @@ def stamp():
 
 
 # --- State ------------------------------------------------------------------
+
+class CrawlLock:
+    """Only one crawl command at a time (review C6). An OS lock on a byte of the lock
+    file, so it can't go stale: the system drops it when the process ends, however it
+    ends. The file holds the owner's process ID, for the message."""
+    LOCK_AT = 4096  # past the PID, so another process can still read it on Windows
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.f = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(self.path, "a+", encoding="utf-8")
+        try:
+            self._lock(f)
+        except OSError:
+            f.seek(0)
+            owner = f.read().strip() or "unknown"
+            f.close()
+            sys.exit(f"Another crawl command is running (process {owner}); run one at a time. "
+                     f"Lock: {self.path}")
+        f.seek(0)
+        f.truncate()
+        f.write(str(os.getpid()))
+        f.flush()
+        self.f = f
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self._lock(self.f, unlock=True)
+        finally:
+            self.f.close()
+        return False
+
+    def _lock(self, f, unlock=False):
+        if os.name == "nt":
+            import msvcrt
+            f.seek(self.LOCK_AT)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK if unlock else msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN if unlock else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
 
 class State:
     """Crawl progress in data/state/crawl.json.
@@ -324,9 +372,12 @@ def cmd_episodes(state, fetcher, args):
             batch.ok()
             note = f" (tracklist total {total}, only {len(items)} on page)" if total and total > len(items) else ""
             print(f"{label}: {len(items)} plays, {added} new artists queued{note}", flush=True)
-        except PermissionError as e:
-            sys.exit(str(e))
-        except Exception as e:
+        # Only the site's failures count against an item and towards stopping the run:
+        # anything else is a bug here, so it stops the run with a traceback (main saves
+        # the state first). robots.txt refusing a URL also ends the run (in main).
+        except (FetchError, PageFormatError) as e:
+            if getattr(e, "stop_run", False):
+                raise
             state.record_failure(ep["url"], e)
             state.save()
             print(f"{label}: FAILED {e!r}", flush=True)
@@ -574,9 +625,12 @@ def cmd_artists(state, fetcher, args):
             else:
                 saved += 1
                 print(f"{label}: saved, {added} new artists queued ({len(state.queue)} left)", flush=True)
-        except PermissionError as e:
-            sys.exit(str(e))
-        except Exception as e:
+        # Only the site's failures count against an item and towards stopping the run:
+        # anything else is a bug here, so it stops the run with a traceback (main saves
+        # the state first). robots.txt refusing a URL also ends the run (in main).
+        except (FetchError, PageFormatError) as e:
+            if getattr(e, "stop_run", False):
+                raise
             n = state.record_failure(slug, e)
             state.save()
             print(f"{label}: FAILED ({n}x) {e!r}", flush=True)
@@ -663,9 +717,14 @@ def main():
     ap.add_argument("--show", type=int, default=20, help="due: how many due artists to list")
     args = ap.parse_args()
 
-    state = State(args.raw, args.state)
-    if args.command == "status":
-        return cmd_status(state, args)
+    if args.command == "status":  # reads only, so it runs beside a crawl
+        return cmd_status(State(args.raw, args.state), args)
+    with CrawlLock(Path(args.state).with_suffix(".lock")):
+        run_command(args)
+
+
+def run_command(args):
+    state = State(args.raw, args.state)  # read inside the lock: no other run is changing it
     if args.command == "rebuild":
         return cmd_rebuild(state, args)
     if args.command == "due":
@@ -679,7 +738,14 @@ def main():
     except KeyboardInterrupt:
         state.save()
         print("\nStopped; progress saved. Run the same command again to carry on.")
-    print(f"{fetcher.requests} requests made.")
+    except (RobotsDisallowed, FetchError) as e:
+        state.save()
+        sys.exit(f"Stopped: {e}. Progress saved.")
+    except BaseException:
+        state.save()  # then the traceback: a bug, not the site
+        raise
+    finally:
+        print(f"{fetcher.requests} requests made.")
 
 
 if __name__ == "__main__":

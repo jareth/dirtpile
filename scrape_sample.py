@@ -19,7 +19,7 @@ import datetime as dt
 import sys
 from pathlib import Path
 
-from fetch import BASE, Fetcher, now_iso, user_agent, write_json
+from fetch import BASE, Fetcher, FetchError, RobotsDisallowed, now_iso, user_agent, write_json
 from page_data import PageFormatError, clean_page_props, extract_artist, find_props, is_slug
 
 HOME_URL = f"{BASE}/triplejunearthed"
@@ -97,9 +97,11 @@ def main():
             profile = props["profile"]
             print(f"[{i}/{len(slugs)}] {slug}: saved "
                   f"({len(profile.get('tracks') or [])} tracks)", flush=True)
-        except PermissionError as e:
+        except RobotsDisallowed as e:
             sys.exit(str(e))
-        except Exception as e:
+        except (FetchError, PageFormatError) as e:  # anything else is a bug: traceback
+            if getattr(e, "stop_run", False):
+                sys.exit(f"Stopped: {e}")
             failed += 1
             print(f"[{i}/{len(slugs)}] {slug}: FAILED {e!r}", flush=True)
             if failed >= 5:

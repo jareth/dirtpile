@@ -264,7 +264,14 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
 
 - At least 15 seconds between requests, plus random jitter.
 - Respect robots.txt.
-- Back off on rate-limit or server errors; stop after repeated failures.
+- Back off on rate-limit or server errors, for at least as long as `Retry-After` asks; a
+  site asking for more than 30 minutes stops the run. Stop after repeated failures.
+- Only the site's failures count as failures (an HTTP error or network failure after
+  retries, or a page the parser can't read). A local problem, such as a file locked by
+  antivirus or OneDrive, or a bug in the crawler stops the run with its own error and
+  the state saved, and is never reported as a robots.txt block (added 20 Dec).
+- One crawl command at a time: each takes a lock (`data/state/crawl.lock`), held by the
+  process, so a second run stops at once and a killed run leaves no stale lock.
 - Identify the crawler in the User-Agent, optionally with contact details.
 - Do not use Unearthed's own search service configuration found in the page data.
 
@@ -309,7 +316,8 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
   `history.py` refuse to build a path from anything else, and `build.py` leaves invalid
   ones out of the index. Invalid slugs in the state file are dropped on load.
 - `fetch.py`: the polite fetcher (robots.txt, 15s+ delay with jitter, back-off) and
-  atomic JSON writes, shared by both scrapers.
+  atomic JSON writes, shared by both scrapers. It raises `RobotsDisallowed` and, once
+  retries run out, `FetchError`; timeouts and dropped connections are retried.
 - `build.py`: the build step (offline, about 25s for 7,800 artists). Reads the raw
   artists and episodes and writes the site's files (see "Site data files" below).
   `--show SLUG` prints one artist's document. It does:

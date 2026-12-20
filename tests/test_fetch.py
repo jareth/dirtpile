@@ -28,8 +28,25 @@ class Response(io.BytesIO):
         return False
 
 
-def http_error(code):
-    return urllib.error.HTTPError("https://x", code, "err", {}, None)
+def http_error(code, headers=None):
+    return urllib.error.HTTPError("https://x", code, "err", headers or {}, None)
+
+
+class FailingRead(io.BytesIO):
+    """A response whose body read fails, as a timeout or dropped connection does."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, *a):
+        raise self.error
 
 
 class WriteJsonTest(unittest.TestCase):
@@ -76,7 +93,7 @@ class FetcherTest(unittest.TestCase):
     def test_robots_disallow_raises_without_requesting(self, sleep):
         f = make_fetcher(allowed=False)
         with mock.patch.object(fetch.urllib.request, "urlopen") as urlopen:
-            with self.assertRaises(PermissionError):
+            with self.assertRaises(fetch.RobotsDisallowed):
                 f.get("https://www.abc.net.au/private")
         urlopen.assert_not_called()
 
@@ -103,16 +120,74 @@ class FetcherTest(unittest.TestCase):
     def test_gives_up_after_retries(self, sleep):
         f = make_fetcher()
         with mock.patch.object(fetch.urllib.request, "urlopen", side_effect=http_error(503)):
-            with self.assertRaises(urllib.error.HTTPError):
+            with self.assertRaises(fetch.FetchError):
                 f.get("https://x/1", retries=3)
         self.assertEqual(f.requests, 3)
 
     def test_other_http_errors_are_not_retried(self, sleep):
         f = make_fetcher()
         with mock.patch.object(fetch.urllib.request, "urlopen", side_effect=http_error(403)):
-            with self.assertRaises(urllib.error.HTTPError):
+            with self.assertRaises(fetch.FetchError):
                 f.get("https://x/1")
         self.assertEqual(f.requests, 1)
+
+    # Review C1: robots.txt refusing a URL has its own type, not PermissionError (which
+    # is also what a locked file raises on Windows).
+    def test_robots_refusal_is_not_a_permission_error(self, sleep):
+        self.assertFalse(issubclass(fetch.RobotsDisallowed, PermissionError))
+        self.assertFalse(issubclass(fetch.RobotsDisallowed, OSError))
+
+    # Review C3: network failures while reading the body are retried too.
+    def test_failures_while_reading_are_retried(self, sleep):
+        import http.client
+        for error in (TimeoutError("timed out"), ConnectionResetError(10054, "reset"),
+                      http.client.IncompleteRead(b"par", 100), urllib.error.URLError("no route")):
+            f = make_fetcher()
+            with mock.patch.object(fetch.urllib.request, "urlopen",
+                                   side_effect=[FailingRead(error), Response(b"ok")]):
+                self.assertEqual(f.get("https://x/1"), "ok", error)
+            self.assertEqual(f.requests, 2)
+
+    def test_network_failure_after_retries_is_a_fetch_error(self, sleep):
+        f = make_fetcher()
+        with mock.patch.object(fetch.urllib.request, "urlopen",
+                               side_effect=lambda *a, **k: FailingRead(TimeoutError("timed out"))):
+            with self.assertRaises(fetch.FetchError) as e:
+                f.get("https://x/1", retries=3)
+        self.assertIsInstance(e.exception.__cause__, TimeoutError)
+        self.assertEqual(f.requests, 3)
+
+    def test_http_failure_keeps_its_status(self, sleep):
+        f = make_fetcher()
+        with mock.patch.object(fetch.urllib.request, "urlopen", side_effect=http_error(403)):
+            with self.assertRaises(fetch.FetchError) as e:
+                f.get("https://x/1")
+        self.assertEqual(e.exception.status, 403)
+        self.assertFalse(e.exception.stop_run)
+
+    def test_waits_as_long_as_retry_after_asks(self, sleep):
+        f = make_fetcher()
+        with mock.patch.object(fetch.urllib.request, "urlopen",
+                               side_effect=[http_error(429, {"Retry-After": "240"}), Response(b"ok")]):
+            self.assertEqual(f.get("https://x/1"), "ok")
+        self.assertIn(mock.call(240), sleep.call_args_list)
+        self.assertNotIn(mock.call(60), sleep.call_args_list)
+
+    def test_short_retry_after_still_backs_off_a_minute(self, sleep):
+        f = make_fetcher()
+        with mock.patch.object(fetch.urllib.request, "urlopen",
+                               side_effect=[http_error(503, {"Retry-After": "5"}), Response(b"ok")]):
+            f.get("https://x/1")
+        self.assertIn(mock.call(60), sleep.call_args_list)
+
+    def test_very_long_retry_after_stops_the_run(self, sleep):
+        f = make_fetcher()
+        with mock.patch.object(fetch.urllib.request, "urlopen",
+                               side_effect=http_error(429, {"Retry-After": "86400"})):
+            with self.assertRaises(fetch.FetchError) as e:
+                f.get("https://x/1")
+        self.assertTrue(e.exception.stop_run)
+        self.assertEqual(f.requests, 1)  # no retry
 
     def test_wait_keeps_at_least_the_delay_between_requests(self, sleep):
         f = make_fetcher(delay=20)
@@ -125,3 +200,14 @@ class FetcherTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryAfterTest(unittest.TestCase):
+    def test_seconds_and_dates(self):
+        import datetime as dt
+        now = dt.datetime(2026, 12, 20, 10, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(fetch.retry_after({"Retry-After": "120"}, now), 120)
+        self.assertEqual(fetch.retry_after({"Retry-After": "Sun, 20 Dec 2026 10:05:00 GMT"}, now), 300)
+        self.assertEqual(fetch.retry_after({"Retry-After": "Sun, 20 Dec 2026 09:00:00 GMT"}, now), 0)
+        for headers in ({}, None, {"Retry-After": ""}, {"Retry-After": "soon"}, {"Retry-After": "-5"}):
+            self.assertIsNone(fetch.retry_after(headers, now), headers)

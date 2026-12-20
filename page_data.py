@@ -56,6 +56,23 @@ class PageFormatError(ValueError):
     """The page has neither known data format, or lacks the data asked for."""
 
 
+def _page_errors(fn):
+    """Report anything a malformed page breaks while parsing (a missing key, a list where
+    a dict should be, bad JSON) as PageFormatError, with the original as its cause, so
+    the crawler counts it as a page problem and not a bug in the crawler (review C8)."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except PageFormatError:
+            raise
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError) as e:
+            raise PageFormatError(f"{fn.__name__}: page data not as expected ({e!r})") from e
+    return wrapper
+
+
 # --- RSC (App Router) -------------------------------------------------------
 
 def flight_payload(html):
@@ -161,6 +178,7 @@ def detect_format(html):
     return None
 
 
+@_page_errors
 def find_props(html, key):
     """Return (props, meta) for the first props object containing `key`.
 
@@ -196,6 +214,7 @@ def clean_page_props(page_props):
     return {k: v for k, v in page_props.items() if k not in DROP_KEYS}
 
 
+@_page_errors
 def extract_artist(html, slug):
     """Return (pageProps, meta) for an artist page in either page format."""
     props, meta = find_props(html, "profile")
@@ -205,6 +224,7 @@ def extract_artist(html, slug):
     return props, meta
 
 
+@_page_errors
 def extract_episode(html):
     """Return (data, meta) for a program episode page: the page's content block
     (pageProps.data, without site navigation and config) with its tracklist."""
