@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Look and feel: round three</title>
+<!-- Design exploration only (20 Dec 2026). E's header and colour; a responsive row; two list treatments. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: #e4e2dd; color: #222; }
+  .intro { max-width: 1280px; margin: 0 auto; padding: 1.5rem 1.5rem .3rem; }
+  .intro h1 { font-size: 1.3rem; margin: 0 0 .3rem; }
+  .intro p { margin: 0 0 .5rem; color: #555; max-width: 80ch; }
+  .controls { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; margin: .6rem 0 0; font-size: 13px; }
+  .controls button { font: inherit; padding: .3rem .7rem; border: 1px solid #999; background: #fff; cursor: pointer; }
+  .controls button[aria-pressed="true"] { background: #16151d; color: #fff; border-color: #16151d; }
+  .stage { max-width: 1280px; margin: 0 auto; padding: 1rem 1.5rem 3rem; display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
+  .label { font: 600 13px/1.3 system-ui, sans-serif; color: #444; margin: 0 0 .5rem; }
+  .label span { font-weight: 400; color: #777; }
+  .wide { flex: 1 1 640px; min-width: 0; }
+  .phone { flex: 0 0 375px; }
+  .phone .frame { height: 812px; overflow: hidden; }
+
+  /* ---------- The design ---------- */
+  .frame { --bg: #f3f3f0; --ink: #16151d; --ink2: #55545e; --ink3: #8f8e97; --line: #dcdcd6; --tile: #ffffff;
+           --coral: #ff6a4d; --violet: #7a5cff; --lemon: #e9e04a; --sky: #46c1ff; --rose: #ff8fc7;
+           container-type: inline-size; position: relative; background: var(--bg); color: var(--ink);
+           font-family: "DM Sans", system-ui, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,.08);
+           --markbg: #efeee9; --blend: multiply; --headink: #16151d;
+           clip-path: polygon(0 0, calc(100% - 40px) 0, 100% 40px, 100% 100%, 0 100%); }
+  /* Dark: same structure; tiles step up from the page, marks overlap as slightly see-through shapes (multiply would go muddy on dark). */
+  .frame.dark { --bg: #121117; --ink: #eeedf3; --ink2: #b1b0bc; --ink3: #7f7e8a; --line: #2b2a33; --tile: #1c1b22;
+                --coral: #ff7f63; --violet: #8f76ff; --lemon: #e3da45; --markbg: #26252d; --blend: normal; }
+  .frame.dark .mark .s { opacity: .82; }
+  .mark rect.bg { fill: var(--markbg); } .mark .s { mix-blend-mode: var(--blend); }
+  .corner { position: absolute; right: 0; top: 0; width: 40px; height: 40px; background: var(--violet);
+            clip-path: polygon(0 0, 100% 100%, 0 100%); }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .95rem 3.2rem .95rem 1.2rem; }
+  .brand { font: 500 1.1rem/1 Syne, sans-serif; letter-spacing: -.01em; white-space: nowrap; display: flex; align-items: center; gap: .45rem; }
+  .logo { width: 15px; height: 15px; background: var(--coral); clip-path: polygon(0 0, 100% 0, 100% 40%, 40% 100%, 0 100%); }
+  .radar .logo { clip-path: none; border-radius: 0 100% 0 0; background:
+      radial-gradient(circle at 0 100%, var(--coral) 0 22%, transparent 23% 42%, var(--coral) 43% 58%, transparent 59% 78%, var(--coral) 79% 100%); }
+  .search { flex: 0 1 300px; border-bottom: 1px solid var(--ink); padding: .2rem 0; font-size: .8rem; color: var(--ink3); white-space: nowrap; overflow: hidden; }
+  .head { margin: .3rem 1.2rem .9rem; padding: .9rem 1.1rem 1rem; background: var(--lemon);
+          clip-path: polygon(0 0, 100% 0, 100% 62%, calc(100% - 36px) 100%, 0 100%); }
+  .head h2 { font: 400 2.2rem/1 Syne, sans-serif; letter-spacing: -.03em; margin: 0 0 .3rem; }
+  .head { color: var(--headink); }
+  .head h2 span { color: rgba(22,21,29,.42); }
+  .head p { margin: 0; font-size: .8rem; color: rgba(22,21,29,.7); }
+  @container (max-width: 520px) { .head h2 { font-size: 1.75rem; } .search { flex-basis: 140px; } }
+
+  /* Row: mark | name, place, style | activity. Narrow: activity drops under the name as one line. */
+  .list { margin: 0 1.2rem; }
+  .item { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: .15rem 1rem; align-items: start; position: relative; }
+  .item .mark { grid-row: span 3; }
+  .name { font: 500 1.1rem/1.2 Syne, sans-serif; letter-spacing: -.015em; }
+  .fresh { font: 500 .64rem/1 "DM Sans", sans-serif; color: var(--coral); margin-left: .45rem; letter-spacing: .07em;
+           text-transform: uppercase; vertical-align: 2px; }
+  .place { font-size: .8rem; color: var(--ink3); }
+  .place b { font-weight: 400; color: var(--ink2); }
+  .tags { font-size: .8rem; color: var(--ink2); }
+  .tags span + span::before { content: " · "; color: var(--ink3); }
+  .act { grid-column: 3; grid-row: 1 / span 3; text-align: right; font-size: .78rem; color: var(--ink3); line-height: 1.55; white-space: nowrap; }
+  .act b { font-weight: 500; color: var(--ink); }
+  .act .hot { color: var(--coral); }
+  .act .sep { display: none; }
+  @container (max-width: 520px) {
+    .item { grid-template-columns: 44px minmax(0, 1fr); column-gap: .8rem; }
+    .item .mark { width: 44px; height: 44px; grid-row: span 4; }
+    .act { grid-column: 2; grid-row: auto; text-align: left; white-space: normal; line-height: 1.45; }
+    .act br { display: none; } .act .sep { display: inline; }
+    .place .st { display: none; }
+  }
+
+  /* Treatment 1: hairline rows. Separation from a rule and a coloured tick, no boxes. */
+  .rows .item { padding: .8rem 0; border-top: 1px solid var(--line); }
+  .rows .item::before { content: ""; position: absolute; left: 0; top: -1px; width: 52px; height: 2px; background: var(--c); }
+
+  /* Treatment 2: tight tiles. White tiles on the grey page with a small gap and a cut corner. */
+  .tiles .item { background: var(--tile); padding: .7rem .8rem; margin-bottom: 5px;
+                 clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); }
+  .tiles .item::after { content: ""; position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; background: var(--c);
+                        clip-path: polygon(0 0, 100% 0, 0 100%); }
+
+  .count { font-size: 12px; color: #666; margin: .4rem 0 0; }
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>Look and feel: round three</h1>
+  <p>E's header, type and colour, with one row layout that adapts: on a wide screen the activity sits on the right with
+     room around it; on a phone it drops under the name as one line instead of wrapping in a narrow column.
+     Two ways to separate artists, both tighter than E's cards. The phone frame is a real 375 × 812 screen.</p>
+  <div class="controls">
+    <span>List: <button data-t="rows" aria-pressed="false">Hairline rows</button> <button data-t="tiles" aria-pressed="true">Tight tiles</button></span>
+    <span>Mode: <button data-m="light" aria-pressed="true">Light</button> <button data-m="dark" aria-pressed="false">Dark</button></span>
+    <span>Name: <button data-n="topsoil" aria-pressed="true">topsoil</button> <button data-n="radar" aria-pressed="false">radar</button></span>
+  </div>
+</div>
+<div class="stage">
+  <section class="wide"><p class="label">Website width</p><div class="frame" id="wide"></div></section>
+  <section class="phone"><p class="label">Phone width <span>375 × 812</span></p><div class="frame" id="phone"></div><p class="count" id="count"></p></section>
+</div>
+<script>
+// Invented artists, as in tests/fixtures.py.
+const ARTISTS = [
+  { slug: "moss-arcade", name: "Moss Arcade", genres: ["Pop", "Dance", "Electronic"], tags: ["hyperpop", "glitchcore"], up: "3 wk ago", r30: 6, plays: 2, fresh: true },
+  { slug: "tidal-hum", name: "Tidal Hum", genres: ["Electronic", "Indie", "Dance"], tags: ["bedroom pop", "hyperpop", "ambient", "synth pop"], up: "6 wk ago", r30: 9, plays: 28, fresh: true },
+  { slug: "ember-lane", name: "Ember Lane", genres: ["R&B", "Pop", "Electronic"], tags: ["hyperpop"], up: "2 mo ago", r30: 0, plays: 15 },
+  { slug: "salt-choir", name: "Salt Choir", genres: ["Pop", "Hip Hop", "Electronic"], tags: ["hyperpop", "drill"], up: "4 mo ago", r30: 0, plays: 9 },
+  { slug: "lunar-tapes", name: "Lunar Tapes", genres: ["Punk", "Hip Hop", "Experimental"], tags: ["glitchcore", "post punk", "boom bap", "lo fi"], up: "6 mo ago", r30: 0, plays: 3 },
+  { slug: "static-signals", name: "Static Signals", genres: ["Electronic"], tags: ["techno", "ambient", "house"], up: "5 wk ago", r30: 4, plays: 5, fresh: true },
+];
+const GENRE = {
+  Indie: ["quarter", 0], Pop: ["circle", 1], Rock: ["triangle", 2], Electronic: ["bars", 3], Dance: ["half", 4],
+  Punk: ["triangle", 0], "Hip Hop": ["square", 2], "R&B": ["half", 1], Folk: ["arc", 3], Experimental: ["diamond", 4],
+};
+const PALETTE = ["#7a5cff", "#ff8fc7", "#ff6a4d", "#46c1ff", "#e9e04a"];
+function hash(s) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; }
+function rng(seed) { let x = seed || 1; return () => ((x = Math.imul(x ^ (x >>> 15), 2246822507) >>> 0, x ^= x >>> 13, x >>> 0) % 1000) / 1000; }
+function shape(kind, x, y, s, rot, fill) {
+  const t = `class="s" transform="rotate(${rot} ${x + s / 2} ${y + s / 2})" fill="${fill}"`;
+  switch (kind) {
+    case "circle": return `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s / 2}" ${t}/>`;
+    case "half": return `<path d="M${x} ${y + s / 2} a${s / 2} ${s / 2} 0 0 1 ${s} 0 z" ${t}/>`;
+    case "quarter": return `<path d="M${x} ${y} h${s} a${s} ${s} 0 0 1 -${s} ${s} z" ${t}/>`;
+    case "triangle": return `<path d="M${x} ${y + s} L${x + s * .55} ${y} L${x + s} ${y + s} z" ${t}/>`;
+    case "square": return `<rect x="${x}" y="${y}" width="${s * .8}" height="${s * .8}" ${t}/>`;
+    case "diamond": return `<path d="M${x + s / 2} ${y} L${x + s} ${y + s / 2} L${x + s / 2} ${y + s} L${x} ${y + s / 2} z" ${t}/>`;
+    case "arc": return `<path d="M${x} ${y + s} a${s} ${s} 0 0 1 ${s} -${s} v${s * .28} a${s * .72} ${s * .72} 0 0 0 -${s * .72} ${s * .72} z" ${t}/>`;
+    case "bars": return `<g ${t}>${[0, 1, 2].map(i => `<rect x="${x + i * s * .36}" y="${y}" width="${s * .2}" height="${s}"/>`).join("")}</g>`;
+  }
+}
+function mark(a) {
+  const r = rng(hash(a.slug));
+  return `<svg class="mark" width="52" height="52" viewBox="0 0 100 100" role="img" aria-label="${a.genres.join(", ")}"><rect class="bg" width="100" height="100"/>${
+    a.genres.map((g, i) => { const [k, c] = GENRE[g] || ["circle", i]; const s = 46 + r() * 26;
+      return shape(k, 4 + r() * (96 - s), 4 + r() * (96 - s), s, [0, 90, 180, 270][Math.floor(r() * 4)], PALETTE[c]); }).join("")}</svg>`;
+}
+const firstColour = a => PALETTE[(GENRE[a.genres[0]] || [0, 0])[1]];
+function item(a) {
+  const plays = `${a.plays} play${a.plays === 1 ? "" : "s"}`;
+  return `<div class="item" style="--c:${firstColour(a)}">${mark(a)}
+    <div class="name">${a.name}${a.fresh ? `<span class="fresh">fresh</span>` : ""}</div>
+    <div class="place"><b>Brisbane</b><span class="st">, QLD</span> · ${a.genres.join(" / ")}</div>
+    <div class="tags">${a.tags.map(t => `<span>${t}</span>`).join("")}</div>
+    <div class="act">uploaded <b>${a.up}</b><span class="sep"> · </span><br>${a.r30 ? `<b class="hot">${a.r30}</b> reviews this month<span class="sep"> · </span><br>` : ""}${plays}</div>
+  </div>`;
+}
+let treatment = "tiles", name = "topsoil", mode = "light";
+function render() {
+  for (const id of ["wide", "phone"]) {
+    const f = document.getElementById(id);
+    f.className = `frame ${name} ${mode}`;
+    f.innerHTML = `<div class="corner"></div>
+      <header><div class="brand"><i class="logo"></i>${name}</div><div class="search">Artist, region or style</div></header>
+      <div class="head"><h2>Hyperpop <span>in</span> Brisbane</h2><p>24 artists, freshest first</p></div>
+      <div class="list ${treatment}">${ARTISTS.map(item).join("")}</div><div style="height:1.2rem"></div>`;
+  }
+  requestAnimationFrame(() => {
+    const f = document.getElementById("phone"), top = f.getBoundingClientRect().top;
+    const items = [...f.querySelectorAll(".item")];
+    const whole = items.filter(i => i.getBoundingClientRect().bottom - top <= 812).length;
+    const avg = (items.at(-1).getBoundingClientRect().bottom - items[0].getBoundingClientRect().top) / items.length;
+    document.getElementById("count").textContent =
+      `${whole} artists fully on the first screen; each artist takes about ${Math.round(avg)} px, so about ${(812 / avg).toFixed(1)} per screen once scrolling.`;
+  });
+}
+document.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { treatment = b.dataset.t; document.querySelectorAll("[data-t]").forEach(x => x.setAttribute("aria-pressed", x === b)); render(); });
+document.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { mode = b.dataset.m; document.querySelectorAll("[data-m]").forEach(x => x.setAttribute("aria-pressed", x === b)); render(); });
+document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { name = b.dataset.n; document.querySelectorAll("[data-n]").forEach(x => x.setAttribute("aria-pressed", x === b)); render(); });
+document.fonts.ready.then(render); render();
+</script>
+</body>
+</html>

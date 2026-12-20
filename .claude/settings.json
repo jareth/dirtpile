@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py \"$CLAUDE_PROJECT_DIR/tests/run.py\" --hook",
+            "timeout": 600,
+            "statusMessage": "Running tests for changed files..."
+          }
+        ]
+      }
+    ]
+  }
+}

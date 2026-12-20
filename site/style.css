@@ -1,0 +1,255 @@
+/* Topsoil. Design decisions in readme.md, "Design"; mockups in site/design/.
+   Hierarchy comes from size and shades of ink, not heavy weights; hairlines; cut corners. */
+:root {
+  --bg: #f3f3f0; --ink: #16151d; --ink2: #55545e; --ink3: #6a6973; --line: #dcdcd6; --tile: #ffffff;
+  --field: #ffffff; --hover: #ecebe6;
+  --coral: #ff6a4d; --violet: #7a5cff; --lemon: #e9e04a; --sky: #46c1ff; --rose: #ff8fc7;
+  --mint: #3fd3a0; --amber: #ffad33; --lilac: #c4a3ff;  /* state colours only */
+  /* Coral and violet as small text need deeper shades in light mode (4.5:1). */
+  --coral-text: #cf3e24; --violet-text: #5f3ef0;
+  --head-ink: #16151d; --markbg: #efeee9; --blend: multiply; --mark-opacity: 1;
+  --display: Syne, "DM Sans", system-ui, sans-serif;
+  --text: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+  font: 15px/1.5 var(--text);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121117; --ink: #eeedf3; --ink2: #b1b0bc; --ink3: #8b8a96; --line: #2b2a33; --tile: #1c1b22;
+    --field: #1c1b22; --hover: #24232b;
+    --coral: #ff7f63; --violet: #8f76ff; --lemon: #e3da45;
+    --mint: #38c496; --amber: #f5a532; --lilac: #b896ff;
+    --coral-text: var(--coral); --violet-text: var(--violet);
+    --markbg: #26252d; --blend: normal; --mark-opacity: .82;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+/* A long unbroken word or URL in an artist's own text wraps instead of widening the page. */
+body { margin: 0; background: var(--bg); color: var(--ink); overflow-wrap: break-word; }
+a { color: inherit; text-decoration-color: var(--ink3); text-underline-offset: .15em; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+h1:focus:not(:focus-visible) { outline: none; }  /* focused after moving to a new page */
+.muted { color: var(--ink3); }
+h1, h2 { font-family: var(--display); font-weight: 400; letter-spacing: -.02em; }
+h2 { font-size: 1.15rem; margin: 2rem 0 .7rem; }
+
+/* ---------------------------------------------------------------- header */
+header { position: sticky; top: 0; z-index: 5; display: flex; gap: 1.5rem; align-items: center;
+         padding: .9rem 3.6rem .9rem 1.5rem; background: var(--bg); }
+header::after { content: ""; position: absolute; right: 0; top: 0; width: 40px; height: 40px; background: var(--violet);
+                clip-path: polygon(0 0, 100% 100%, 0 100%); }
+.brand { display: flex; align-items: center; gap: .45rem; font: 500 1.2rem/1 var(--display); letter-spacing: -.01em;
+         text-decoration: none; white-space: nowrap; }
+.logo { width: 16px; height: 16px; background: var(--coral); clip-path: polygon(0 0, 100% 0, 100% 40%, 40% 100%, 0 100%); }
+.start { position: relative; flex: 1; max-width: 480px; margin-left: auto; }
+#start { width: 100%; padding: .35rem 0; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0;
+         background: transparent; color: var(--ink); font: inherit; font-size: .9rem; }
+#start::placeholder { color: var(--ink3); }
+#start:focus { outline: none; border-bottom: 2px solid var(--violet); margin-bottom: -1px; }
+#suggest, #f-suggest { position: absolute; z-index: 10; left: 0; right: 0; margin: 6px 0 0; padding: 4px; list-style: none;
+           background: var(--tile); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,.12);
+           max-height: 60vh; overflow: auto; }
+#suggest li, #f-suggest li { padding: .4rem .6rem; cursor: pointer; display: flex; justify-content: space-between; gap: 1rem; }
+#suggest li.on, #suggest li:hover, #f-suggest li.on, #f-suggest li:hover { background: var(--hover); }
+#suggest .kind, #f-suggest .kind { color: var(--ink3); font-size: .85em; }
+
+main { max-width: 1040px; margin: 0 auto; padding: .5rem 1.5rem 1.5rem; }
+footer { max-width: 1040px; margin: 0 auto; padding: 1rem 1.5rem 3rem; color: var(--ink3); font-size: .8rem; }
+@media (max-width: 600px) {
+  header { gap: 1rem; padding: .8rem 3.2rem .8rem 1rem; }
+  main { padding: .4rem 1rem 1rem; }
+  footer { padding: 1rem 1rem 2.5rem; }
+}
+
+/* ---------------------------------------------------------------- page heading block */
+/* State colours: the five genre colours plus mint, amber and lilac, one per state.
+   Used for the open state on the home page, its regions panel, and the heading of a
+   list filtered to that state or one of its regions.
+   Dark ink on each, except Victoria's violet, deepened so white text passes. */
+.st-NSW { --sc: var(--sky); }   .st-VIC { --sc: #5a3ee8; --sc-ink: #fff; }  /* deeper violet: white text at 4.5:1 */
+.st-QLD { --sc: var(--coral); } .st-WA  { --sc: var(--lemon); }
+.st-SA  { --sc: var(--rose); }  .st-TAS { --sc: var(--mint); }
+.st-ACT { --sc: var(--lilac); } .st-NT  { --sc: var(--amber); }
+
+.head { margin: .3rem 0 1.1rem; padding: 1rem 1.2rem 1.1rem; background: var(--sc, var(--lemon)); color: var(--sc-ink, var(--head-ink));
+        clip-path: polygon(0 0, 100% 0, 100% 62%, calc(100% - 40px) 100%, 0 100%); }
+.head h1 { font-size: 2.3rem; line-height: 1.02; letter-spacing: -.03em; margin: 0 0 .3rem; }
+.head h1 .soft { color: color-mix(in srgb, currentColor 62%, transparent); }  /* 3:1 on every heading colour */
+.head p { margin: 0; font-size: .85rem; color: color-mix(in srgb, currentColor 85%, transparent); }  /* 4.5:1 */
+.head a { text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+@media (max-width: 600px) { .head h1 { font-size: 1.8rem; } }
+/* Artist page: the genre mark at the heading's right, standing in for artwork. */
+.artist-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 1.1rem; align-items: center; }
+.artist-head .mark { grid-row: 1 / span 2; }
+@media (max-width: 600px) { .artist-head { column-gap: .8rem; } .artist-head .mark { width: 64px; height: 64px; } }
+
+/* ---------------------------------------------------------------- chips and buttons */
+.chip { display: inline-block; padding: .05rem .45rem; margin: 0 .3rem .3rem 0; border: 1px solid var(--line);
+        font-size: .82rem; color: var(--ink2); text-decoration: none; background: var(--tile); }
+a.chip:hover { border-color: var(--ink2); color: var(--ink); }
+.chip.genre { border-color: var(--ink3); color: var(--ink); }
+.chip.inferred { border-style: dashed; background: transparent; }
+.chip .n { color: var(--ink3); font-size: .9em; }
+.chip button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 0 0 .35rem; font: inherit; }
+.button { display: inline-block; padding: .5rem .95rem; margin: 0 .5rem .5rem 0; background: var(--ink); color: var(--bg);
+          text-decoration: none; font-weight: 500; font-size: .92rem;
+          clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); }
+.button:hover { background: var(--ink2); }
+.button.ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); clip-path: none; }
+.button.ghost:hover { background: var(--hover); }
+
+/* ---------------------------------------------------------------- explore filters
+   One bar: Place | styles | More filters. Under 600px: Place and More on one line, styles
+   below. Match, Active within and the Sounds Like switch sit behind More filters; any of
+   them that is set also shows as a chip under the bar (.set). */
+.filters { padding: .7rem .8rem; border: 1px solid var(--line); background: var(--tile); margin-bottom: .9rem; }
+.filters label { display: grid; gap: .2rem; font-size: .78rem; color: var(--ink3); }
+.filters select, .filters input:not([type=checkbox]) { font: inherit; font-size: .92rem; padding: .3rem .45rem;
+           border: 1px solid var(--line); border-radius: 0; background: var(--field); color: var(--ink); }
+.bar { display: grid; grid-template-columns: minmax(160px, 240px) minmax(0, 1fr) auto; gap: .6rem 1rem; align-items: end; }
+.place select { width: 100%; }
+.styles { display: grid; gap: .2rem; }
+.styles .row { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.styles .chip { margin: 0; }
+.styles .add { position: relative; flex: 1 1 150px; }
+.styles input { width: 100%; }
+.more-toggle { display: flex; align-items: center; gap: .5rem; padding: .35rem .7rem; border: 1px solid var(--line);
+               background: none; color: var(--ink); font: inherit; font-size: .9rem; cursor: pointer; white-space: nowrap; }
+.more-toggle:hover { background: var(--hover); }
+.more-toggle i { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+                 transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+.more-toggle[aria-expanded=true] i { transform: translateY(1px) rotate(225deg); }
+#more { display: flex; flex-wrap: wrap; gap: .8rem 1.2rem; align-items: end; margin-top: .7rem; padding-top: .7rem;
+        border-top: 1px dashed var(--line); }
+#more[hidden] { display: none; }
+.check { display: flex !important; align-items: center; gap: .4rem; }
+.check input { accent-color: var(--violet); }
+.set { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .6rem; }
+.set .chip { margin: 0; }
+.clear { font-size: .82rem; color: var(--ink2); margin-left: .3rem; }
+@media (max-width: 600px) {
+  .bar { grid-template-columns: minmax(0, 1fr) auto; }
+  .styles { grid-column: 1 / -1; grid-row: 2; }
+}
+/* Sort, in the heading's count line */
+.head select { font: inherit; color: inherit; background: transparent; border: 0; padding: 0 .1rem;
+               border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); cursor: pointer; }
+.head select option { color: var(--ink); background: var(--tile); }
+.more-results { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .7rem;
+                font-size: .85rem; color: var(--ink3); }
+.more-results .button { margin: 0; }
+
+/* ---------------------------------------------------------------- artist tiles
+   Mark | name, place, tags | activity. Under 520px wide, activity drops under the tags as one line.
+   The bottom right corner is cut, in the colour of the artist's first genre (--c). */
+.results { container-type: inline-size; }
+.item { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: .1rem 1rem;
+        align-items: start; margin-bottom: 5px; padding: .7rem .8rem; background: var(--tile);
+        clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); }
+.item::after { content: ""; position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; background: var(--c, var(--ink3));
+               clip-path: polygon(0 0, 100% 0, 0 100%); }
+.item:hover { background: var(--hover); }
+/* The tile's cut corner (clip-path) would hide an outline on the name: ring the tile. */
+.item .name:focus-visible { outline: none; }
+.item:has(.name:focus-visible) { box-shadow: inset 0 0 0 2px var(--violet); }
+.item .mark { grid-row: span 3; }
+.item .name { font: 500 1.1rem/1.2 var(--display); letter-spacing: -.015em; text-decoration: none; }
+.item .name::before { content: ""; position: absolute; inset: 0; }  /* the whole tile is the link */
+.fresh { font: 500 .64rem/1 var(--text); color: var(--coral-text); margin-left: .45rem; letter-spacing: .07em;
+         text-transform: uppercase; vertical-align: 2px; }
+.item .place { font-size: .8rem; color: var(--ink3); }
+.item .place b { font-weight: 400; color: var(--ink2); }
+.item .tags { font-size: .8rem; color: var(--ink2); }
+.item .tags span + span::before { content: " · "; color: var(--ink3); }
+.item .act { grid-column: 3; grid-row: 1 / span 3; text-align: right; font-size: .78rem; color: var(--ink3);
+             line-height: 1.55; white-space: nowrap; }
+.item .act b { font-weight: 500; color: var(--ink); }
+.item .act .hot { color: var(--coral-text); }
+.item .act .sep { display: none; }
+.item .why { grid-column: 2 / -1; font-size: .8rem; color: var(--ink2); margin-top: .25rem; padding-top: .35rem;
+             border-top: 1px dashed var(--line); }
+.item .why b { font-weight: 500; color: var(--violet-text); }
+@container (max-width: 520px) {
+  .item { grid-template-columns: 44px minmax(0, 1fr); column-gap: .8rem; }
+  .item .mark { width: 44px; height: 44px; grid-row: span 4; }
+  .item .act { grid-column: 2; grid-row: auto; text-align: left; white-space: normal; line-height: 1.45; }
+  .item .act br { display: none; } .item .act .sep { display: inline; }
+  .item .place .st { display: none; }
+  .item .why { grid-column: 1 / -1; }
+}
+.mark { display: block; }
+.mark .bg { fill: var(--markbg); }
+.mark .s { mix-blend-mode: var(--blend); opacity: var(--mark-opacity); }
+
+/* ---------------------------------------------------------------- artist page */
+.trail { font-size: .8rem; color: var(--ink3); margin: .2rem 0 .6rem; }
+.trail a { color: var(--ink2); }
+.trail b { font-weight: 500; color: var(--ink); }
+.summary { font-size: 1.02rem; color: var(--ink2); max-width: 70ch; }
+.facts { display: flex; flex-wrap: wrap; gap: .6rem 2rem; margin: 1rem 0; padding: .9rem 0;
+         border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.facts div { font-size: .8rem; color: var(--ink3); }
+.facts b { display: block; font: 400 1.25rem/1.2 var(--display); color: var(--ink); letter-spacing: -.01em; }
+/* Labels in the artist section are small and grey, like the facts row's, so they read
+   as labels above the content rather than as headings. */
+.artist-info h2 { font: 400 .8rem/1.3 var(--text); letter-spacing: 0; color: var(--ink3); margin: 1.1rem 0 .35rem; }
+.derived { display: flex; flex-wrap: wrap; align-items: center; margin-top: .2rem; }
+.info { width: 22px; height: 22px; margin: 0 0 .3rem .1rem; border: 1px solid var(--ink3); border-radius: 50%;
+        background: none; color: var(--ink2); font: italic 500 .78rem/1 Georgia, serif; cursor: pointer; }
+.info:hover, .info[aria-expanded=true] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.info-panel { margin: .3rem 0 0; padding: .6rem .8rem; background: var(--tile); border-left: 3px solid var(--violet);
+              font-size: .84rem; color: var(--ink2); max-width: 60ch; }
+.info-panel p { margin: 0 0 .5rem; } .info-panel p:last-child { margin: 0; }
+.soundslike { margin: 0; color: var(--ink); }
+.links { margin: .5rem 0 0; font-size: .85rem; color: var(--ink3); }
+.links a { color: var(--ink2); }
+.rel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; margin: 1.8rem 0 .7rem; }
+.rel-head h2 { margin: 0; }
+.rel-filter { display: flex; flex-wrap: wrap; gap: 4px; }
+.rel-filter button { padding: .2rem .6rem; border: 1px solid var(--line); background: var(--tile); color: var(--ink2);
+                     font: inherit; font-size: .82rem; cursor: pointer; }
+.rel-filter button:hover { border-color: var(--ink3); color: var(--ink); }
+.rel-filter button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.related .item[hidden] { display: none; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2.5rem; }
+@media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+
+/* ---------------------------------------------------------------- home */
+.intro { color: var(--ink2); max-width: 60ch; }
+/* Home fresh list: 8 artists, 4 on phones (about one screen). */
+@media (max-width: 600px) { .fresh-list .item:nth-child(n+5) { display: none; } }
+.more { margin: .6rem 0 0; font-size: .92rem; }
+.more a::after { content: " →"; }
+
+/* States: the name opens the state's list, the arrow opens its regions in the panel
+   below (#state-regions), one state at a time. */
+.states { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.state { display: flex; background: var(--tile); }
+.state a { flex: 1; display: flex; align-items: baseline; justify-content: space-between; gap: .5rem;
+           padding: .65rem .8rem; text-decoration: none; min-height: 48px; }
+.state a b { font: 500 1.25rem/1 var(--display); letter-spacing: -.01em; }
+.state a:hover, .state button:hover { background: var(--hover); }
+.state button { width: 48px; flex: none; border: 0; border-left: 1px solid var(--line); background: none;
+                color: var(--ink2); cursor: pointer; display: grid; place-items: center; }
+.state button i { width: 9px; height: 9px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+                  transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+.state.open { background: var(--sc); color: var(--sc-ink, var(--head-ink)); }
+.state.open a:hover, .state.open button:hover { background: color-mix(in srgb, var(--sc) 85%, #000); }
+.state.open .n, .state.open button { color: inherit; border-color: color-mix(in srgb, currentColor 25%, transparent); }
+.state.open button i { transform: translateY(2px) rotate(225deg); }
+#state-regions[hidden] { display: none; }
+#state-regions { margin-top: 4px; padding: 4px; background: var(--sc); }
+#state-regions a { background: var(--tile); }
+#state-regions a:hover { background: var(--hover); }
+@media (max-width: 600px) { .states, #state-regions { grid-template-columns: repeat(2, 1fr); } }
+
+.home-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px; }
+.home-grid a { display: flex; justify-content: space-between; gap: .5rem; padding: .45rem .7rem; background: var(--tile);
+               text-decoration: none; }
+.home-grid a:hover { background: var(--hover); }
+.home-grid .st, .home-grid .n { color: var(--ink3); font-size: .85em; }
+
+.empty { padding: 2rem; text-align: center; color: var(--ink3); }

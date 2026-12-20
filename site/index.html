@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Topsoil: new local music from triple j Unearthed</title>
+<meta name="description" content="Explore new Australian artists by region and style, and follow related artists. Built from public triple j Unearthed data.">
+<meta name="theme-color" content="#f3f3f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121117" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 0h16v6.4L6.4 16H0z' fill='%23ff6a4d'/%3E%3C/svg%3E">
+<!-- Fonts: Google Fonts for now; to self-host Syne and DM Sans (both OFL), see readme, Hosting. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500&display=swap" rel="stylesheet">
+<!-- deploy.py renames these two files with a hash of their contents; serve.py sends them uncached. -->
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <a href="/" class="brand"><i class="logo" aria-hidden="true"></i>topsoil</a>
+  <div class="start">
+    <input id="start" type="search" autocomplete="off" aria-label="Start from an artist, a region or a style"
+           role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest"
+           placeholder="Artist, region or style">
+    <ul id="suggest" role="listbox" aria-label="Suggestions" hidden></ul>
+  </div>
+</header>
+<main id="view"></main>
+<footer id="foot"></footer>
+<div id="announce" class="visually-hidden" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>  <!-- loads the data: /data/build/home.json first -->
+</body>
+</html>

@@ -1,0 +1,3 @@
+# Keep LF line endings (the git hook is a shell script; deploy.py hashes file contents)
+* text=auto eol=lf
+*.png binary

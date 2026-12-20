@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Topsoil: genre mark variations</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+<style>
+  /* Mockup only. Real artist lists from data/build, drawn five ways. */
+  html.dark { --bg: #121117; --ink: #eeedf3; --ink2: #b1b0bc; --ink3: #7f7e8a; --line: #2b2a33; --tile: #1c1b22;
+              --hover: #24232b; --coral: #ff7f63; --violet: #8f76ff; --lemon: #e3da45;
+              --markbg: #26252d; --blend: normal; --mark-opacity: .82; color-scheme: dark; }
+  html.light { --bg: #f3f3f0; --ink: #16151d; --ink2: #55545e; --ink3: #8f8e97; --line: #dcdcd6; --tile: #ffffff;
+               --hover: #ecebe6; --coral: #ff6a4d; --violet: #7a5cff; --lemon: #e9e04a;
+               --markbg: #efeee9; --blend: multiply; --mark-opacity: 1; color-scheme: light; }
+  main { max-width: 1240px; }
+  .controls { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; align-items: center; margin: 0 0 1rem; font-size: .88rem; color: var(--ink2); }
+  .controls button { padding: .25rem .7rem; border: 1px solid var(--line); background: var(--tile); color: var(--ink); font: inherit; cursor: pointer; }
+  .controls button[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+  .variant { margin: 0 0 1.6rem; }
+  .variant h2 { margin: 0 0 .15rem; }
+  .variant > p { margin: 0 0 .6rem; color: var(--ink2); font-size: .88rem; max-width: 80ch; }
+  .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; margin-bottom: 6px; }
+  .strip figure { margin: 0; padding: 6px; background: var(--tile); text-align: center; }
+  .strip figcaption { font-size: .68rem; line-height: 1.25; color: var(--ink2); margin-top: 4px; overflow: hidden;
+                      text-overflow: ellipsis; white-space: nowrap; }
+  .strip figcaption span { display: block; color: var(--ink3); }
+  .strip .mark { margin: 0 auto; }
+  .listname { font-size: .78rem; color: var(--ink3); margin: .5rem 0 .25rem; }
+</style>
+</head>
+<body class="light">
+<main>
+  <div class="head"><h1>Genre marks <span class="soft">variations</span></h1>
+    <p>The same real lists drawn five ways. The concern: artists with the same genres look alike.</p></div>
+  <div class="controls">
+    <span>Mode</span><button data-mode="light" aria-pressed="true">Light</button><button data-mode="dark" aria-pressed="false">Dark</button>
+    <span>Size</span><button data-size="52" aria-pressed="true">Tile (52)</button><button data-size="96" aria-pressed="false">Artist page (96)</button>
+  </div>
+  <div id="out">Loading artists…</div>
+</main>
+<script>
+"use strict";
+const BUILD = "../../data/build/";
+const COLOURS = ["#7a5cff", "#ff8fc7", "#ff6a4d", "#46c1ff", "#e9e04a"];  // violet, rose, coral, sky, lemon
+const GENRE_MARK = {
+  Indie: ["quarter", 0], Jazz: ["quarter", 1], Roots: ["quarter", 4],
+  Pop: ["circle", 1], Soul: ["circle", 2], Ambient: ["circle", 3],
+  Rock: ["triangle", 2], Punk: ["triangle", 0],
+  Electronic: ["bars", 3], Beats: ["bars", 0], Reggae: ["bars", 2], EDM: ["bars", 1],
+  Dance: ["half", 4], "R&B": ["half", 1], Country: ["half", 2], Funk: ["half", 3],
+  "Hip Hop": ["square", 2], Hardcore: ["square", 0],
+  Experimental: ["diamond", 4], Metal: ["diamond", 0], Reggaeton: ["diamond", 1],
+  Folk: ["arc", 3], Acoustic: ["arc", 4], Blues: ["arc", 0],
+};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function hash32(s) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; }
+function seeded(seed) { let x = seed || 1; return () => ((x = Math.imul(x ^ (x >>> 15), 2246822507) >>> 0, x ^= x >>> 13, x >>> 0) % 1000) / 1000; }
+const r1 = n => Math.round(n * 10) / 10;
+function shape(kind, x, y, s, rot, fill, extra = "") {
+  const t = `class="s" transform="rotate(${rot} ${r1(x + s / 2)} ${r1(y + s / 2)})" fill="${fill}" ${extra}`;
+  [x, y, s] = [r1(x), r1(y), r1(s)];
+  switch (kind) {
+    case "circle": return `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s / 2}" ${t}/>`;
+    case "half": return `<path d="M${x} ${y + s / 2}a${s / 2} ${s / 2} 0 0 1 ${s} 0z" ${t}/>`;
+    case "quarter": return `<path d="M${x} ${y}h${s}a${s} ${s} 0 0 1 -${s} ${s}z" ${t}/>`;
+    case "triangle": return `<path d="M${x} ${y + s}L${x + s * .55} ${y}L${x + s} ${y + s}z" ${t}/>`;
+    case "square": return `<rect x="${x}" y="${y}" width="${s * .8}" height="${s * .8}" ${t}/>`;
+    case "diamond": return `<path d="M${x + s / 2} ${y}L${x + s} ${y + s / 2}L${x + s / 2} ${y + s}L${x} ${y + s / 2}z" ${t}/>`;
+    case "arc": return `<path d="M${x} ${y + s}a${s} ${s} 0 0 1 ${s} -${s}v${s * .28}a${s * .72} ${s * .72} 0 0 0 -${s * .72} ${s * .72}z" ${t}/>`;
+    case "bars": return `<g ${t}>${[0, 1, 2].map(i => `<rect x="${r1(x + i * s * .36)}" y="${y}" width="${r1(s * .2)}" height="${s}"/>`).join("")}</g>`;
+  }
+}
+const svg = (size, body, bg = "") => `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><rect class="bg" width="100" height="100"/>${bg}${body}</svg>`;
+const parts = a => (a.genres.length ? a.genres : [""]).map(g => GENRE_MARK[g] || ["circle", null]);
+const fillOf = c => c === null ? "var(--ink3)" : COLOURS[c];
+// The artist's tags, rarest first (build.py sorts them that way): the most telling ones.
+const tagsOf = a => a.tags.filter(t => !a.genres.some(g => g.toLowerCase() === t));
+
+// A. Now: shapes and colours by genre, laid out by the slug.
+function markA(a, size) {
+  const rand = seeded(hash32(a.slug));
+  return svg(size, parts(a).map(([kind, c]) => {
+    const s = 46 + rand() * 26;
+    return shape(kind, 4 + rand() * (96 - s), 4 + rand() * (96 - s), s, [0, 90, 180, 270][Math.floor(rand() * 4)], fillOf(c));
+  }).join(""));
+}
+
+// B. Colour by tag: shapes still say the genre; each shape's colour comes from one of the
+// artist's tags, so two Pop / Electronic artists get different colour pairs.
+function tagColours(a, n) {
+  const tags = tagsOf(a), used = new Set(), out = [];
+  for (let i = 0; i < n; i++) {
+    let c = hash32(tags[i] || tags[0] || a.slug + i) % 5;
+    while (used.has(c)) c = (c + 1) % 5;
+    used.add(c); out.push(c);
+  }
+  return out;
+}
+function markB(a, size) {
+  const rand = seeded(hash32(a.slug)), ps = parts(a), cs = tagColours(a, ps.length);
+  return svg(size, ps.map(([kind], i) => {
+    const s = 46 + rand() * 26;
+    return shape(kind, 4 + rand() * (96 - s), 4 + rand() * (96 - s), s, [0, 90, 180, 270][Math.floor(rand() * 4)], COLOURS[cs[i]]);
+  }).join(""));
+}
+
+// C. Composition by name: one of five arrangements (scattered, one big shape cropped by
+// the edge, a diagonal row, stacked in the centre, a split background).
+const LAYOUTS = ["scatter", "crop", "row", "stack", "split"];
+function composed(a, size, colourOf) {
+  const rand = seeded(hash32(a.slug)), ps = parts(a), n = ps.length;
+  const layout = LAYOUTS[hash32(a.name) % LAYOUTS.length];
+  const rot = () => [0, 90, 180, 270][Math.floor(rand() * 4)];
+  let bg = "";
+  const body = ps.map(([kind, c], i) => {
+    const fill = colourOf(i, c);
+    if (layout === "crop") {
+      if (i === 0) { const s = 120; return shape(kind, -10 - rand() * 20, -10 - rand() * 20, s, rot(), fill); }
+      const s = 30; return shape(kind, 62 - i * 6, 60 - i * 4, s, rot(), fill);
+    }
+    if (layout === "row") { const s = 90 / (n + .6); return shape(kind, 6 + i * s * .85, 60 - i * s * .7 - s * .3, s, rot(), fill); }
+    if (layout === "stack") { const s = 88 - i * (60 / Math.max(n, 1)); return shape(kind, 50 - s / 2, 50 - s / 2, s, rot(), fill); }
+    if (layout === "split" && i === 0) bg = `<path d="M0 100L100 0V100z" fill="${fill}" opacity=".22"/>`;
+    const s = 46 + rand() * 26;
+    return shape(kind, 4 + rand() * (96 - s), 4 + rand() * (96 - s), s, rot(), fill);
+  }).join("");
+  return svg(size, body, bg);
+}
+const markC = (a, size) => composed(a, size, (i, c) => fillOf(c));
+
+// D. Tag detail: A plus a small ink pattern picked by the artist's rarest tag (dots,
+// stripes, ring, cross, zigzag), in a corner picked by the slug.
+const DETAILS = [
+  (x, y) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => `<circle cx="${x + i * 6}" cy="${y + j * 6}" r="1.6"/>`)).join(""),
+  (x, y) => [0, 1, 2].map(i => `<rect x="${x - 1}" y="${y + i * 6}" width="15" height="2.4"/>`).join(""),
+  (x, y) => `<circle cx="${x + 6}" cy="${y + 6}" r="6" fill="none" stroke="currentColor" stroke-width="2.4"/>`,
+  (x, y) => `<rect x="${x + 4.8}" y="${y - 1}" width="2.4" height="15"/><rect x="${x - 1}" y="${y + 4.8}" width="15" height="2.4"/>`,
+  (x, y) => `<path d="M${x - 1} ${y + 10}l4 -8l4 8l4 -8l4 8" fill="none" stroke="currentColor" stroke-width="2.2"/>`,
+];
+function detail(a) {
+  const tag = tagsOf(a)[0];
+  if (!tag) return "";
+  const corner = [[8, 8], [78, 8], [8, 78], [78, 78]][hash32(a.slug + "c") % 4];
+  return `<g class="detail" fill="currentColor" style="color:var(--ink)" opacity=".75">${DETAILS[hash32(tag) % DETAILS.length](...corner)}</g>`;
+}
+const markD = (a, size) => markA(a, size).replace("</svg>", detail(a) + "</svg>");
+
+// E. All three: tag colours, name compositions, tag detail.
+const markE = (a, size) => { const cs = tagColours(a, parts(a).length); return composed(a, size, i => COLOURS[cs[i]]).replace("</svg>", detail(a) + "</svg>"); };
+
+const VARIANTS = [
+  ["A", "Now", "Shapes and colours by genre, positions from the slug. Same genres, same shapes in the same colours.", markA],
+  ["B", "Colour by tag", "Shapes still show the genres; each shape's colour comes from one of the artist's own tags. Keeps the genre reading, breaks up matching colours.", markB],
+  ["C", "Composition by name", "Genre shapes and colours as now, arranged one of five ways (scattered, one big cropped shape, a row, stacked, split background) picked by the name.", markC],
+  ["D", "Tag detail", "As now, plus a small ink pattern (dots, stripes, ring, cross, zigzag) picked by the artist's rarest tag.", markD],
+  ["E", "All three", "Tag colours, name compositions and the tag detail together.", markE],
+];
+
+// Real lists: a style in a region, as the explore page finds them by own tags and genres.
+const LISTS = [["hyperpop", "Brisbane"], ["r&b", "Melbourne"], ["indie rock", "Sydney"]];
+let ARTISTS = [], size = 52;
+function draw() {
+  const lists = LISTS.map(([term, region]) => [term, region, ARTISTS.filter(a => a.region === region &&
+    (a.tags.includes(term) || a.genres.some(g => g.toLowerCase() === term))).slice(0, 14)]);
+  document.getElementById("out").innerHTML = VARIANTS.map(([k, name, about, fn]) => `
+    <section class="variant"><h2>${k}. ${name}</h2><p>${about}</p>
+      ${lists.map(([term, region, list]) => `<div class="listname">${esc(term)} in ${esc(region)}</div>
+        <div class="strip">${list.map(a => `<figure>${fn(a, size)}<figcaption>${esc(a.name)}<span>${esc(a.genres.join(" / "))}</span></figcaption></figure>`).join("")}</div>`).join("")}
+    </section>`).join("");
+}
+document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+  document.documentElement.className = b.dataset.mode;
+  document.body.style.background = "var(--bg)"; document.body.style.color = "var(--ink)";
+  document.querySelectorAll("[data-mode]").forEach(x => x.setAttribute("aria-pressed", x === b));
+});
+document.querySelectorAll("[data-size]").forEach(b => b.onclick = () => {
+  size = +b.dataset.size;
+  document.querySelectorAll("[data-size]").forEach(x => x.setAttribute("aria-pressed", x === b));
+  draw();
+});
+document.documentElement.className = "light";
+(async () => {
+  // The local dev server resets some connections: try again, as the site does.
+  const getJSON = async (url, tries = 4) => {
+    for (let i = 1; ; i++) {
+      try { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); return await r.json(); }
+      catch (e) { if (i >= tries) throw e; await new Promise(res => setTimeout(res, 300 * i)); }
+    }
+  };
+  const home = await getJSON(`${BUILD}home.json?v=${Date.now()}`);
+  const core = await getJSON(`${BUILD}${home.version}/core.json`);
+  ARTISTS = core.rows.map(row => Object.fromEntries(core.fields.map((f, i) => [f, row[i]])));
+  draw();
+})().catch(e => { document.getElementById("out").textContent = "Couldn't load the data: " + e.message; });
+</script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+"""page_data.py: reading embedded page JSON in both Next.js formats."""
+import json
+import unittest
+
+import page_data as pd
+
+
+def next_data_page(page_props, build_id="b1"):
+    data = {"props": {"pageProps": page_props}, "buildId": build_id}
+    return (f'<html><body><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}'
+            f'</script></body></html>')
+
+
+def rsc_page(*chunks, dpl="dpl-1"):
+    scripts = "".join(f"<script>self.__next_f.push({json.dumps([1, c])})</script>" for c in chunks)
+    return f'<html lang="en" data-dpl-id="{dpl}"><head></head><body>{scripts}</body></html>'
+
+
+class NextDataTest(unittest.TestCase):
+    def test_finds_props(self):
+        html = next_data_page({"profile": {"slug": "moss-arcade"}, "searchConfig": {"key": "secret"}})
+        props, meta = pd.extract_artist(html, "moss-arcade")
+        self.assertEqual(meta, {"format": "next_data", "buildId": "b1"})
+        self.assertEqual(props["profile"]["slug"], "moss-arcade")
+        self.assertNotIn("searchConfig", pd.clean_page_props(props))
+
+    def test_wrong_artist_is_an_error(self):
+        html = next_data_page({"profile": {"slug": "someone-else"}})
+        with self.assertRaises(pd.PageFormatError):
+            pd.extract_artist(html, "moss-arcade")
+
+
+class RscTest(unittest.TestCase):
+    def test_resolves_refs_across_chunks_and_text_rows(self):
+        # Row 3 is a text row (read by byte length, no newline after it); row 2 follows it.
+        text = "héllo"  # 6 bytes in UTF-8
+        payload = ('0:["$","$L1",null,{"profile":"$4","reviewsOnArtist":{"reviews":[]}}]\n'
+                   f'3:T{len(text.encode()):x},{text}'
+                   '2:{"x":1}\n'
+                   '4:{"slug":"moss-arcade","price":"$$5","when":"$D2026"}\n')
+        html = rsc_page(payload[:30], payload[30:])
+        props, meta = pd.extract_artist(html, "moss-arcade")
+        self.assertEqual(meta, {"format": "rsc", "deploymentId": "dpl-1"})
+        self.assertEqual(props["profile"], {"slug": "moss-arcade", "price": "$5", "when": "$D2026"})
+        rows = pd.flight_rows(payload)
+        self.assertEqual(rows["3"], "T" + text)
+        self.assertEqual(rows["2"], '{"x":1}')
+
+    def test_episode_tracklist_must_have_items(self):
+        good = rsc_page('0:{"documentProps":{"tracklistPrepared":{"items":[]}}}\n')
+        self.assertIn("documentProps", pd.extract_episode(good)[0])
+        bad = rsc_page('0:{"documentProps":{"tracklistPrepared":{"items":null}}}\n')
+        with self.assertRaises(pd.PageFormatError):
+            pd.extract_episode(bad)
+
+    def test_ref_cycles_stop(self):
+        parsed = {"1": "$1"}
+        self.assertEqual(pd.resolve_refs("$1", parsed), "$1")
+
+
+class FormatTest(unittest.TestCase):
+    def test_unknown_page(self):
+        self.assertIsNone(pd.detect_format("<html></html>"))
+        with self.assertRaises(pd.PageFormatError):
+            pd.find_props("<html></html>", "profile")
+
+    def test_missing_key(self):
+        with self.assertRaises(pd.PageFormatError):
+            pd.find_props(next_data_page({"other": 1}), "profile")
+
+
+class ArtistSlugsTest(unittest.TestCase):
+    def test_collects_every_kind_of_reference(self):
+        obj = {"tracks": [{"artist": {"slug": "a"}}],
+               "reviews": [{"reviewer": {"userType": "artist", "slug": "b"}},
+                           {"reviewer": {"userType": "fan", "slug": "not-an-artist"}}],
+               "body": "see https://www.abc.net.au/triplejunearthed/artist/c-d and /triplejunearthed/artist/e",
+               "empty": {"artist": {"slug": ""}}}
+        self.assertEqual(pd.artist_slugs(obj), {"a", "b", "c-d", "e"})
+
+
+if __name__ == "__main__":
+    unittest.main()

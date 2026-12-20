@@ -1,0 +1,17 @@
+# Crawled data: large, re-creatable, and not ours to republish
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.tmp
+
+# Assembled site for upload (deploy.py)
+dist/
+
+# Render test output (tests/render.py); baselines in tests/render/baseline are kept
+tests/render/output/
+
+# Test runner state (tests/run.py)
+tests/.last-pass.json

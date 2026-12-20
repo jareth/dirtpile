@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the tests affected by changes since the last passing run (tests/run.py).
+# Enabled by: git config core.hooksPath .githooks
+exec py "$(git rev-parse --show-toplevel)/tests/run.py"

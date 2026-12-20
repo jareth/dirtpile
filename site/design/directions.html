@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Look and feel: three directions</title>
+<!-- Design exploration only (20 Dec 2026). Real artists from the build; names are placeholders. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=Archivo+Narrow:wght@500;700&family=Space+Grotesk:wght@400;500;700&family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: #e9e7e2; color: #222; }
+  .intro { max-width: 1240px; margin: 0 auto; padding: 1.5rem 1.5rem .5rem; }
+  .intro h1 { font-size: 1.3rem; margin: 0 0 .3rem; }
+  .intro p { margin: 0; color: #555; max-width: 70ch; }
+  .grid { max-width: 1240px; margin: 0 auto; padding: 1rem 1.5rem 3rem; display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 1.5rem; align-items: start; }
+  .label { font: 600 13px/1.3 system-ui, sans-serif; color: #444; margin: 0 0 .5rem; }
+  .label span { font-weight: 400; color: #777; }
+  .frame { border-radius: 14px; overflow: hidden; box-shadow: 0 1px 0 rgba(0,0,0,.08), 0 10px 30px rgba(0,0,0,.08); }
+  .swatches { display: flex; gap: 4px; margin-top: .6rem; }
+  .swatches i { flex: 1; height: 10px; border-radius: 2px; }
+
+  /* Genre colours, shared idea in all three: a band of the artist's genres stands in for artwork. */
+
+  /* ---------- A. Gig poster ---------- */
+  .a { background: #f3efe6; color: #111; font-family: Archivo, system-ui, sans-serif; padding: 0 0 1.2rem; }
+  .a header { display: flex; justify-content: space-between; align-items: center; padding: .9rem 1.1rem;
+              border-bottom: 3px solid #111; }
+  .a .brand { font: 800 1.15rem/1 Archivo, sans-serif; letter-spacing: -.02em; text-transform: uppercase; }
+  .a .brand b { background: #ff4d00; color: #111; padding: 0 .2em; }
+  .a .search { border: 2px solid #111; padding: .25rem .5rem; font-size: .8rem; width: 46%; background: #fff; }
+  .a h2 { font: 800 2.6rem/.92 "Archivo Narrow", Archivo, sans-serif; text-transform: uppercase; letter-spacing: -.01em;
+          margin: 1.1rem 1.1rem .2rem; }
+  .a h2 em { font-style: normal; color: #ff4d00; }
+  .a .sub { margin: 0 1.1rem .9rem; font-size: .85rem; }
+  .a .card { margin: .7rem 1.1rem 0; background: #fff; border: 2px solid #111; display: grid; grid-template-columns: 14px 1fr; }
+  .a .bar { display: grid; }
+  .a .body { padding: .65rem .8rem; }
+  .a .name { font: 800 1.2rem/1.1 Archivo, sans-serif; text-transform: uppercase; letter-spacing: -.01em; }
+  .a .badge { display: inline-block; background: #111; color: #d7ff3a; font: 700 .65rem/1 Archivo, sans-serif;
+              padding: .25rem .35rem; text-transform: uppercase; vertical-align: 3px; margin-left: .3rem; }
+  .a .meta { font-size: .78rem; color: #444; margin: .15rem 0 .4rem; text-transform: uppercase; letter-spacing: .04em; }
+  .a .chips span { display: inline-block; border: 1.5px solid #111; font-size: .72rem; padding: .05rem .4rem; margin: 0 .25rem .25rem 0; }
+  .a .stats { font-size: .8rem; margin-top: .3rem; }
+  .a .stats b { background: #d7ff3a; padding: 0 .2em; }
+  .a .why { font-size: .8rem; border-top: 2px dashed #111; margin-top: .5rem; padding-top: .4rem; }
+
+  /* ---------- B. Late night ---------- */
+  .b { background: #101114; color: #ecebe6; font-family: "Space Grotesk", system-ui, sans-serif; padding: 0 0 1.2rem; }
+  .b header { display: flex; justify-content: space-between; align-items: center; padding: .9rem 1.1rem; }
+  .b .brand { font-weight: 700; font-size: 1.05rem; letter-spacing: -.01em; }
+  .b .brand i { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: #7cf2c4; margin-right: .4rem; }
+  .b .search { background: #1c1d22; border-radius: 99px; padding: .35rem .8rem; font-size: .8rem; color: #8b8c93; width: 46%; }
+  .b h2 { font-weight: 700; font-size: 1.9rem; line-height: 1.05; letter-spacing: -.02em; margin: 1rem 1.1rem .2rem; }
+  .b h2 em { font-style: normal; color: #7cf2c4; }
+  .b .sub { margin: 0 1.1rem .9rem; font-size: .85rem; color: #8b8c93; }
+  .b .card { margin: .6rem 1.1rem 0; background: #1a1b20; border-radius: 14px; padding: .8rem .9rem; display: grid;
+             grid-template-columns: 52px 1fr; gap: .75rem; }
+  .b .art { width: 52px; height: 52px; border-radius: 10px; display: grid; overflow: hidden; }
+  .b .name { font-weight: 700; font-size: 1.05rem; }
+  .b .badge { display: inline-block; color: #101114; background: #7cf2c4; font-size: .66rem; font-weight: 700;
+              border-radius: 99px; padding: .1rem .45rem; margin-left: .3rem; vertical-align: 2px; }
+  .b .meta { font-size: .8rem; color: #8b8c93; }
+  .b .chips { margin-top: .35rem; }
+  .b .chips span { display: inline-block; background: #25262c; border-radius: 99px; font-size: .72rem; padding: .1rem .5rem; margin: 0 .25rem .25rem 0; color: #c9c8c2; }
+  .b .stats { font-size: .78rem; color: #8b8c93; margin-top: .2rem; }
+  .b .stats b { color: #7cf2c4; font-weight: 500; }
+  .b .why { grid-column: 1 / -1; font-size: .8rem; color: #c9c8c2; background: #22232a; border-radius: 10px; padding: .4rem .6rem; }
+
+  /* ---------- C. Field guide ---------- */
+  .c { background: #f7f3ea; color: #26231d; font-family: Inter, system-ui, sans-serif; padding: 0 0 1.2rem; }
+  .c header { display: flex; justify-content: space-between; align-items: baseline; padding: 1rem 1.2rem .8rem;
+              border-bottom: 1px solid #d9d2c3; }
+  .c .brand { font: 600 1.25rem/1 Fraunces, Georgia, serif; letter-spacing: -.01em; white-space: nowrap; }
+  .c .brand small { font: 400 .7rem/1 Inter, sans-serif; color: #8a8273; margin-left: .4rem; letter-spacing: .08em; text-transform: uppercase; }
+  .c .search { border-bottom: 1px solid #b9b0a0; padding: .2rem 0; font-size: .8rem; color: #8a8273; width: 42%; }
+  .c h2 { font: 400 2.1rem/1.05 Fraunces, Georgia, serif; letter-spacing: -.02em; margin: 1.2rem 1.2rem .25rem; }
+  .c h2 em { font-style: italic; color: #a24b2a; }
+  .c .sub { margin: 0 1.2rem .6rem; font-size: .82rem; color: #8a8273; }
+  .c .card { margin: 0 1.2rem; padding: .85rem 0; border-top: 1px solid #d9d2c3; display: grid;
+             grid-template-columns: 1fr auto; gap: .1rem 1rem; }
+  .c .name { font: 600 1.15rem/1.2 Fraunces, Georgia, serif; }
+  .c .badge { font: 600 .66rem/1 Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: #a24b2a; margin-left: .45rem; vertical-align: 2px; }
+  .c .meta { font-size: .78rem; color: #8a8273; }
+  .c .dots { display: flex; gap: 3px; margin-top: .4rem; }
+  .c .dots i { width: 9px; height: 9px; border-radius: 50%; }
+  .c .chips { font-size: .8rem; color: #5a5347; margin-top: .3rem; }
+  .c .stats { text-align: right; font-size: .76rem; color: #8a8273; line-height: 1.45; }
+  .c .stats b { color: #26231d; font-weight: 600; }
+  .c .why { grid-column: 1 / -1; font: italic 400 .86rem/1.4 Fraunces, Georgia, serif; color: #5a5347; margin-top: .35rem; }
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>Look and feel: three directions</h1>
+  <p>The same screen in each: "hyperpop in Brisbane", two artists and a related-artist reason, with invented artists.
+     The names are placeholders. In all three, an artist's genres become a colour band in place of artwork.</p>
+</div>
+<div class="grid">
+
+  <!-- A -->
+  <section>
+    <p class="label">A. Gig poster <span>bold, loud, zine and street-poster energy</span></p>
+    <div class="frame a">
+      <header><div class="brand"><b>Topsoil</b></div><div class="search">Artist, region or style</div></header>
+      <h2>Hyperpop<br>in <em>Brisbane</em></h2>
+      <p class="sub">24 artists, freshest first</p>
+      <div class="card"><div class="bar" style="grid-template-rows:1fr 1fr 1fr"><i style="background:#ff3d8b"></i><i style="background:#ffb000"></i><i style="background:#2f6bff"></i></div>
+        <div class="body"><div class="name">Moss Arcade <span class="badge">Fresh</span></div>
+          <div class="meta">Brisbane, QLD</div>
+          <div class="chips"><span>hyperpop</span><span>glitchcore</span></div>
+          <div class="stats">Uploaded 3 wk ago · <b>6 reviews this month</b></div></div></div>
+      <div class="card"><div class="bar" style="grid-template-rows:1fr 1fr 1fr"><i style="background:#ff3d8b"></i><i style="background:#11a37f"></i><i style="background:#2f6bff"></i></div>
+        <div class="body"><div class="name">Tidal Hum <span class="badge">Fresh</span></div>
+          <div class="meta">Brisbane, QLD</div>
+          <div class="chips"><span>bedroom pop</span><span>hyperpop</span><span>ambient</span></div>
+          <div class="stats">Uploaded 6 wk ago · <b>9 reviews this month</b> · 28 plays</div>
+          <div class="why">Related because both sound like Velvet Kites, Paper Lanterns</div></div></div>
+      <div class="swatches" style="margin:.9rem 1.1rem 0"><i style="background:#ff3d8b"></i><i style="background:#ffb000"></i><i style="background:#2f6bff"></i><i style="background:#11a37f"></i><i style="background:#ff4d00"></i><i style="background:#8a4dff"></i></div>
+    </div>
+  </section>
+
+  <!-- B -->
+  <section>
+    <p class="label">B. Late night <span>dark first, like radio after midnight</span></p>
+    <div class="frame b">
+      <header><div class="brand"><i></i>Undergrowth</div><div class="search">Artist, region or style</div></header>
+      <h2>Hyperpop in <em>Brisbane</em></h2>
+      <p class="sub">24 artists · freshest first</p>
+      <div class="card"><div class="art" style="grid-template-columns:1fr 1fr 1fr"><i style="background:#ff5fa2"></i><i style="background:#ffc24b"></i><i style="background:#5b8cff"></i></div>
+        <div><div class="name">Moss Arcade <span class="badge">fresh</span></div>
+          <div class="meta">Brisbane, QLD</div>
+          <div class="chips"><span>hyperpop</span><span>glitchcore</span></div>
+          <div class="stats">Uploaded 3 wk ago · <b>6 reviews this month</b></div></div></div>
+      <div class="card"><div class="art" style="grid-template-columns:1fr 1fr 1fr"><i style="background:#ff5fa2"></i><i style="background:#3fd6a0"></i><i style="background:#5b8cff"></i></div>
+        <div><div class="name">Tidal Hum <span class="badge">fresh</span></div>
+          <div class="meta">Brisbane, QLD</div>
+          <div class="chips"><span>bedroom pop</span><span>hyperpop</span><span>ambient</span></div>
+          <div class="stats">Uploaded 6 wk ago · <b>9 reviews this month</b> · 28 plays</div></div>
+        <div class="why">Both sound like Velvet Kites, Paper Lanterns</div></div>
+      <div class="swatches" style="margin:.9rem 1.1rem 0"><i style="background:#ff5fa2"></i><i style="background:#ffc24b"></i><i style="background:#5b8cff"></i><i style="background:#3fd6a0"></i><i style="background:#7cf2c4"></i><i style="background:#b18cff"></i></div>
+    </div>
+  </section>
+
+  <!-- C -->
+  <section>
+    <p class="label">C. Field guide <span>calm, editorial, a catalogue of local scenes</span></p>
+    <div class="frame c">
+      <header><div class="brand">Groundswell<small>new local music</small></div><div class="search">Artist, region or style</div></header>
+      <h2>Hyperpop in <em>Brisbane</em></h2>
+      <p class="sub">24 artists, freshest first</p>
+      <div class="card"><div><div class="name">Moss Arcade <span class="badge">Fresh</span></div>
+          <div class="meta">Brisbane, QLD</div>
+          <div class="dots"><i style="background:#c4577a"></i><i style="background:#c8963a"></i><i style="background:#4f6fa8"></i></div>
+          <div class="chips">hyperpop, glitchcore</div></div>
+        <div class="stats">uploaded <b>3 wk ago</b><br><b>6</b> reviews this month</div></div>
+      <div class="card"><div><div class="name">Tidal Hum <span class="badge">Fresh</span></div>
+          <div class="meta">Brisbane, QLD</div>
+          <div class="dots"><i style="background:#c4577a"></i><i style="background:#5f8f6c"></i><i style="background:#4f6fa8"></i></div>
+          <div class="chips">bedroom pop, hyperpop, ambient</div></div>
+        <div class="stats">uploaded <b>6 wk ago</b><br><b>9</b> reviews this month<br>28 plays</div>
+        <div class="why">Both sound like Velvet Kites and Paper Lanterns.</div></div>
+      <div class="swatches" style="margin:.9rem 1.2rem 0"><i style="background:#c4577a"></i><i style="background:#c8963a"></i><i style="background:#4f6fa8"></i><i style="background:#5f8f6c"></i><i style="background:#a24b2a"></i><i style="background:#7a5fa0"></i></div>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>

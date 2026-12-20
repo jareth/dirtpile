@@ -1,0 +1,304 @@
+"""crawl.py: queue state, recrawl planning and the fetch loops, with a fake fetcher.
+Nothing here touches the network (CLAUDE.md, Crawling rules)."""
+import contextlib
+import datetime as dt
+import io
+import json
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+
+import crawl
+import history
+from tests import fixtures as fx
+from tests.test_page_data import next_data_page
+
+REAL_NOW = dt.datetime.now(dt.timezone.utc)
+
+
+def ago(days):
+    """A time `days` before now: plan_recrawls compares with the real clock."""
+    return (REAL_NOW - dt.timedelta(days=days)).isoformat(timespec="seconds")
+
+
+def quiet():
+    return contextlib.redirect_stdout(io.StringIO())
+
+
+class FakeFetcher:
+    """pages: url -> html, None (404) or an exception to raise."""
+
+    def __init__(self, pages):
+        self.pages = pages
+        self.urls = []
+
+    def get(self, url, retries=3):
+        self.urls.append(url)
+        page = self.pages.get(url)
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+
+class CrawlCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.raw = Path(self.tmp.name) / "raw"
+        self.state_path = Path(self.tmp.name) / "state" / "crawl.json"
+        self.state = crawl.State(self.raw, self.state_path)
+
+    def save_artist(self, slug, crawled_days_ago, tracks=(), reviews=(), by_user=()):
+        rec = fx.artist(slug, slug.title(), "Brisbane", "qld", ["indie"], tracks=tracks, reviews=reviews,
+                        by_user=by_user)
+        rec["crawledAt"] = ago(crawled_days_ago)
+        fx.write_json(self.raw / "artists" / f"{slug}.json", rec)
+        return rec
+
+    def save(self, rel, obj):
+        fx.write_json(self.raw / rel, obj)
+
+
+class StateTest(CrawlCase):
+    def test_enqueue_skips_saved_missing_and_queued(self):
+        self.save_artist("saved", 1)
+        self.state.missing["gone"] = ago(1)
+        self.assertEqual(self.state.enqueue({"saved", "gone", "new-a", "new-b"}, "test"), 2)
+        self.assertEqual(self.state.enqueue({"new-a"}, "again"), 0)
+        self.assertEqual(self.state.queue["new-a"]["via"], "test")
+
+    def test_save_and_reload(self):
+        self.state.enqueue({"a"}, "t")
+        self.assertEqual(self.state.record_failure("b", ValueError("x" * 1000)), 1)
+        self.assertEqual(self.state.record_failure("b", ValueError("y")), 2)
+        self.state.save()
+        again = crawl.State(self.raw, self.state_path)
+        self.assertIn("a", again.queue)
+        self.assertEqual(again.failed["b"]["count"], 2)
+        self.assertLessEqual(len(again.failed["b"]["error"]), 300)
+
+
+class BatchTest(unittest.TestCase):
+    def test_limit(self):
+        b = crawl.Batch(2, None)
+        with quiet():
+            b.ok(); self.assertTrue(b.more())
+            b.ok(); self.assertFalse(b.more())
+
+    def test_stops_after_consecutive_failures(self):
+        b = crawl.Batch(None, None)
+        with quiet():
+            results = [b.fail() for _ in range(crawl.MAX_CONSECUTIVE_FAILURES)]
+        self.assertEqual(results, [True] * (crawl.MAX_CONSECUTIVE_FAILURES - 1) + [False])
+
+    def test_success_resets_failures(self):
+        b = crawl.Batch(None, None)
+        for _ in range(crawl.MAX_CONSECUTIVE_FAILURES - 1):
+            b.fail()
+        b.ok()
+        self.assertTrue(b.fail())
+
+
+class SitemapTest(unittest.TestCase):
+    XML = """<urlset>
+      <url><loc>https://www.abc.net.au/triplejunearthed/programs/tops/tops/101</loc></url>
+      <url><loc> https://www.abc.net.au/triplejunearthed/programs/drift/drift/202/ </loc></url>
+      <url><loc>https://www.abc.net.au/triplejunearthed/programs/news/303</loc></url>
+      <url><loc>https://www.abc.net.au/triplejunearthed/artist/moss-arcade</loc></url>
+    </urlset>"""
+
+    def test_parse(self):
+        episodes, other = crawl.parse_sitemap(self.XML)
+        self.assertEqual([(e["program"], e["id"]) for e in episodes], [("tops", "101"), ("drift", "202"), ("news", "303")])
+        self.assertEqual(len(other), 1)
+        self.assertEqual([crawl.show_key(e) for e in episodes], ["tops/tops", "drift/drift", "news/-"])
+
+    def test_show_filter(self):
+        episodes, _ = crawl.parse_sitemap(self.XML)
+        pick = lambda shows: [e["id"] for e in episodes if crawl.show_filter(shows)(e)]
+        self.assertEqual(pick("all"), ["101", "202", "303"])
+        self.assertEqual(pick(""), ["101", "202", "303"])
+        self.assertEqual(pick("tops/tops, news"), ["101", "303"])
+
+
+class EpisodesTest(CrawlCase):
+    def setUp(self):
+        super().setUp()
+        urls = [f"https://www.abc.net.au/triplejunearthed/programs/tops/tops/{i}" for i in range(1, 6)]
+        self.save("sitemap/20261201T000000Z.json", {"episodes": crawl.parse_sitemap(
+            "".join(f"<loc>{u}</loc>" for u in urls))[0]})
+        self.urls = urls
+
+    def args(self, **kw):
+        return Namespace(**{"shows": "all", "limit": None, "max_hours": None, **kw})
+
+    def test_pending_skips_done_missing_failed_and_exhausted(self):
+        self.save("episodes/tops/5.json", {})
+        self.state.missing[self.urls[3]] = ago(1)                               # id 4
+        self.state.failed[self.urls[2]] = {"count": crawl.MAX_ATTEMPTS_PER_ITEM}  # id 3
+        self.state.exhausted["tops/tops"] = "1"
+        _, todo = crawl.pending_episodes(self.state, self.args())
+        self.assertEqual([e["id"] for e in todo], ["2"])
+
+    def test_fetches_newest_first_and_queues_artists(self):
+        page = lambda slug: next_data_page({"data": {"documentProps": {"tracklistPrepared": {"items": [
+            {"title": "x", "unearthedUrl": f"https://www.abc.net.au/triplejunearthed/artist/{slug}"}]}}}})
+        f = FakeFetcher({self.urls[4]: page("artist-five"), self.urls[3]: None,
+                         self.urls[2]: RuntimeError("boom"), self.urls[1]: page("artist-two"),
+                         self.urls[0]: page("artist-two")})
+        with quiet():
+            crawl.cmd_episodes(self.state, f, self.args(limit=4))
+        self.assertEqual(f.urls, self.urls[4:0:-1])  # ids 5, 4, 3, 2
+        self.assertTrue((self.raw / "episodes" / "tops" / "5.json").exists())
+        self.assertIn(self.urls[3], self.state.missing)
+        self.assertEqual(self.state.failed[self.urls[2]]["count"], 1)
+        self.assertEqual(set(self.state.queue), {"artist-five", "artist-two"})
+        saved = json.loads((self.raw / "episodes" / "tops" / "5.json").read_text(encoding="utf-8"))
+        self.assertEqual((saved["program"], saved["episodeId"], saved["format"]), ("tops", "5", "next_data"))
+
+    def test_group_is_skipped_after_empty_pages(self):
+        urls = [f"https://www.abc.net.au/triplejunearthed/programs/tops/tops/{i}" for i in range(1, 15)]
+        self.save("sitemap/20261202T000000Z.json", {"episodes": crawl.parse_sitemap(
+            "".join(f"<loc>{u}</loc>" for u in urls))[0]})
+        empty = next_data_page({"data": {"documentProps": {"tracklistPrepared": {"items": []}}}})
+        f = FakeFetcher({u: empty for u in urls})
+        with quiet():
+            crawl.cmd_episodes(self.state, f, self.args())
+        n = crawl.EMPTY_PAGES_TO_STOP_GROUP
+        self.assertEqual(len(f.urls), n)
+        self.assertEqual(self.state.exhausted["tops/tops"], str(14 - n + 1))
+
+
+class PlanRecrawlsTest(CrawlCase):
+    def test_each_trigger(self):
+        self.save_artist("quiet", 1, tracks=[fx.track("q1", "Q", 1)])
+        self.save_artist("uploader", 5, tracks=[fx.track("u1", "Old", 5)])
+        self.save_artist("reviewed-on-home", 5, tracks=[fx.track("h1", "H", 5)])
+        self.save_artist("popular", 10, tracks=[fx.track("p1", "Hit", 1)])
+        self.save_artist("played", 5, tracks=[fx.track("pl1", "Known Song", 5)])
+        self.save_artist("reviewed-elsewhere", 5)
+        self.save_artist("reviewer", 1, by_user=[{"id": "rv1", "reviewedOn": ago(2),
+                                                   "track": {"id": "z", "artist": {"slug": "reviewed-elsewhere"}}}])
+        self.save_artist("dormant", 400)
+        self.save_artist("gone", 50, tracks=[fx.track("g1", "G", 1)])
+        fx.write_json(self.raw / "history" / "gone.json", {"fetches": [{"status": 404, "crawledAt": ago(40)}]})
+        artist_ref = lambda s: {"slug": s, "profileName": s}
+        self.save("homepage/1.json", {"crawledAt": ago(0), "tracksShowcase": {
+            "discoverTracks": [{"id": "u2", "artist": artist_ref("uploader")},
+                               {"id": "q1", "artist": artist_ref("quiet")},  # known track: no trigger
+                               {"id": "g2", "artist": artist_ref("gone")}],
+            "popularTracks": [{"id": "p1", "artist": artist_ref("popular")},
+                              {"id": "q1", "artist": artist_ref("quiet")}]},
+            "reviewsShowcase": {"reviews": [{"id": "hr", "reviewedOn": ago(1),
+                                             "track": {"id": "h1", "artist": artist_ref("reviewed-on-home")}}]}})
+        url = "https://www.abc.net.au/triplejunearthed/artist/"
+        self.save("episodes/tops/1.json", {"data": {"documentProps": {"tracklistPrepared": {"from": ago(1), "items": [
+            {"title": "New Song", "unearthedUrl": url + "played"},
+            {"title": "Known  song!", "unearthedUrl": url + "quiet2"}]}}}})  # same title, normalised
+        self.save_artist("quiet2", 3, tracks=[fx.track("k", "Known Song", 3)])
+        self.state.missing["old-404"] = ago(400)
+        self.state.missing["new-404"] = ago(10)
+        with quiet():
+            due = crawl.plan_recrawls(self.state)
+        reasons = {s: d["reasons"] for s, d in due.items()}
+        self.assertEqual(reasons, {"uploader": ["upload"], "reviewed-on-home": ["review"], "popular": ["popular"],
+                                   "played": ["played"], "reviewed-elsewhere": ["reviewed"], "dormant": ["age"]})
+        self.assertFalse(due["dormant"]["triggered"])
+        self.assertTrue(due["uploader"]["triggered"])
+        self.assertIn("old-404", self.state.queue)
+        self.assertNotIn("old-404", self.state.missing)
+        self.assertIn("new-404", self.state.missing)
+        # A replan keeps when each artist first became due.
+        since = due["uploader"]["since"]
+        with quiet():
+            self.assertEqual(crawl.plan_recrawls(self.state)["uploader"]["since"], since)
+
+    def test_refetched_artist_is_no_longer_due(self):
+        self.save_artist("uploader", 5, tracks=[fx.track("u1", "Old", 5)])
+        self.save("homepage/1.json", {"crawledAt": ago(2), "tracksShowcase": {
+            "discoverTracks": [{"id": "u2", "artist": {"slug": "uploader"}}]}})
+        with quiet():
+            self.assertIn("uploader", crawl.plan_recrawls(self.state))
+        self.save_artist("uploader", 0, tracks=[fx.track("u1", "Old", 5)])
+        with quiet():
+            self.assertNotIn("uploader", crawl.plan_recrawls(self.state))
+
+
+class WorklistTest(CrawlCase):
+    def test_order_triggered_new_then_age(self):
+        self.state.recrawl = {"aged": {"since": "1", "triggered": False}, "hot": {"since": "2", "triggered": True}}
+        self.state.queue = {"new1": {}, "hot": {}}
+        work = crawl.artist_worklist(self.state, "first")
+        got = [next(work), next(work)]
+        self.state.queue["found-during-run"] = {}
+        got += list(work)
+        self.assertEqual(got, [("hot", "recrawl"), ("new1", "new"), ("found-during-run", "new"), ("aged", "recrawl")])
+        self.assertEqual(list(crawl.artist_worklist(self.state, "none")),
+                         [("new1", "new"), ("hot", "new"), ("found-during-run", "new")])
+        self.assertEqual(list(crawl.artist_worklist(self.state, "only")), [("hot", "recrawl"), ("aged", "recrawl")])
+
+
+class ArtistsTest(CrawlCase):
+    def page(self, slug, **extra):
+        return next_data_page({"profile": {"slug": slug, "profileName": slug, "tracks": []},
+                               "reviewsOnArtist": {"reviews": []}, "searchConfig": {"key": "never-saved"}, **extra})
+
+    def run_artists(self, pages, **kw):
+        f = FakeFetcher({crawl.ARTIST_URL.format(slug=s): p for s, p in pages.items()})
+        with quiet():
+            crawl.cmd_artists(self.state, f, Namespace(**{"recrawl": "none", "limit": None, "max_hours": None, **kw}))
+        return f
+
+    def test_saves_new_artists_and_queues_their_links(self):
+        self.state.queue = {"new-one": {}, "missing-one": {}, "broken": {}}
+        linked = {"reviewsByUser": {"reviews": [{"track": {"artist": {"slug": "linked-act"}}}]}}
+        self.run_artists({"new-one": self.page("new-one", **linked), "missing-one": None,
+                          "broken": RuntimeError("bad page"), "linked-act": self.page("linked-act")})
+        rec = json.loads((self.raw / "artists" / "new-one.json").read_text(encoding="utf-8"))
+        self.assertNotIn("searchConfig", rec["pageProps"])
+        self.assertEqual(rec["pageProps"]["profile"]["slug"], "new-one")
+        self.assertTrue((self.raw / "artists" / "linked-act.json").exists())  # found and fetched this run
+        self.assertIn("missing-one", self.state.missing)
+        self.assertEqual(self.state.failed["broken"]["count"], 1)
+        self.assertEqual(list(self.state.queue), ["broken"])
+        self.assertEqual(len(history.load_history(self.raw, "new-one")["fetches"]), 1)
+
+    def test_recrawl_records_history_and_404_marks_gone(self):
+        self.save_artist("old-act", 30, tracks=[fx.track("t1", "Dropped", 30)])
+        self.save_artist("removed", 400)  # due by age
+        self.state.recrawl = {"old-act": {"since": "1", "reasons": ["age"], "triggered": True},
+                              "removed": {"since": "1", "reasons": ["age"], "triggered": True}}
+        self.run_artists({"old-act": self.page("old-act"), "removed": None}, recrawl="only")
+        h = history.load_history(self.raw, "old-act")
+        self.assertEqual([t["id"] for t in h["fetches"][-1]["droppedTracks"]], ["t1"])
+        self.assertTrue(history.is_gone(history.load_history(self.raw, "removed")))
+        self.assertTrue((self.raw / "artists" / "removed.json").exists())  # the record is kept
+        self.assertEqual(self.state.recrawl, {})
+
+    def test_items_set_aside_after_max_attempts(self):
+        self.state.queue = {"stuck": {}}
+        self.state.failed["stuck"] = {"count": crawl.MAX_ATTEMPTS_PER_ITEM}
+        f = self.run_artists({"stuck": self.page("stuck")})
+        self.assertEqual(f.urls, [])
+
+    def test_wrong_page_counts_as_a_failure(self):
+        self.state.queue = {"asked-for": {}}
+        self.run_artists({"asked-for": self.page("someone-else")})
+        self.assertEqual(self.state.failed["asked-for"]["count"], 1)
+        self.assertFalse((self.raw / "artists" / "asked-for.json").exists())
+
+
+class RebuildTest(CrawlCase):
+    def test_queue_from_raw_files(self):
+        fx.write_raw(self.tmp.name, extra=False)
+        self.state = crawl.State(Path(self.tmp.name) / "data" / "raw", self.state_path)
+        self.state.missing["not-saved-yet"] = ago(1)
+        with quiet():
+            crawl.cmd_rebuild(self.state, Namespace())
+        # Referred to by the homepage review, never saved itself.
+        self.assertEqual(set(self.state.queue), {"unsaved-act"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,195 @@
+"""deploy.py: assembling dist/, the publishing guard, and the upload order. ssh and scp
+are never run: subprocess is replaced with a recorder."""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import deploy
+from tests import fixtures as fx
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class DeployCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        fx.build_site_data(cls.root)
+        cls.built = cls.root / "data" / "build"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        # A copy of the site, hosting files and build for each test to change freely.
+        self.work = tempfile.TemporaryDirectory()
+        self.addCleanup(self.work.cleanup)
+        w = Path(self.work.name)
+        shutil.copytree(ROOT / "site", w / "site")
+        shutil.copytree(ROOT / "hosting", w / "hosting")
+        shutil.copytree(self.built, w / "build")
+        patches = {"SITE": w / "site", "HOSTING": w / "hosting", "BUILD": w / "build", "DIST": w / "dist"}
+        for name, path in patches.items():
+            p = mock.patch.object(deploy, name, str(path))
+            p.start()
+            self.addCleanup(p.stop)
+        self.w = w
+        self.version = json.loads((w / "build" / "home.json").read_text(encoding="utf-8"))["version"]
+
+    def assemble(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return deploy.assemble()
+
+
+class AssembleTest(DeployCase):
+    def test_dist_layout(self):
+        version, names = self.assemble()
+        dist = self.w / "dist"
+        self.assertEqual(version, self.version)
+        self.assertRegex(names["app.js"], r"^app\.[0-9a-f]{10}\.js$")
+        self.assertRegex(names["style.css"], r"^style\.[0-9a-f]{10}\.css$")
+        for f in (names["app.js"], names["style.css"], "index.html", ".htaccess", "robots.txt",
+                  "data/build/home.json", f"data/build/{version}/core.json", f"data/build/{version}/details/00.json"):
+            self.assertTrue((dist / f).is_file(), f)
+        page = (dist / "index.html").read_text(encoding="utf-8")
+        self.assertIn(f'"/{names["app.js"]}"', page)
+        self.assertNotIn('"/app.js"', page)
+        self.assertEqual((dist / names["app.js"]).read_bytes(), (self.w / "site" / "app.js").read_bytes())
+        self.assertFalse((dist / "design").exists())  # mockups stay local
+
+    def test_names_follow_content(self):
+        _, first = self.assemble()
+        with open(self.w / "site" / "style.css", "a", encoding="utf-8") as f:
+            f.write("\n/* changed */\n")
+        _, second = self.assemble()
+        self.assertEqual(first["app.js"], second["app.js"])
+        self.assertNotEqual(first["style.css"], second["style.css"])
+        self.assertEqual(deploy.hashed("a.js", b"x"), deploy.hashed("a.js", b"x"))
+
+    def test_missing_build_folder_stops(self):
+        shutil.rmtree(self.w / "build" / self.version)
+        with self.assertRaises(SystemExit):
+            self.assemble()
+
+    def test_index_must_refer_to_each_file_once(self):
+        page = self.w / "site" / "index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace('"/app.js"', '"/app.js?v=1"'), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self.assemble()
+
+
+class PublishGuardTest(DeployCase):
+    """check_data stops a deploy if the build has fields the site isn't meant to publish."""
+
+    def test_fixture_build_passes(self):
+        deploy.check_data(self.version)
+
+    def test_field_lists_match_build(self):
+        import build
+        self.assertEqual(set(build.CORE_FIELDS), deploy.CORE_FIELDS)
+        self.assertEqual(set(build.DETAIL_FIELDS) | {"related"}, deploy.DETAIL_FIELDS)
+
+    def edit(self, rel, change):
+        p = self.w / "build" / rel
+        obj = json.loads(p.read_text(encoding="utf-8"))
+        change(obj)
+        p.write_text(json.dumps(obj), encoding="utf-8")
+
+    def test_extra_detail_field_stops(self):
+        shard = next(p for p in (self.w / "build" / self.version / "details").glob("*.json")
+                     if json.loads(p.read_text(encoding="utf-8")))
+        self.edit(f"{self.version}/details/{shard.name}",
+                  lambda o: next(iter(o.values())).__setitem__("reviewer", "A Fan"))
+        with self.assertRaises(SystemExit) as e:
+            deploy.check_data(self.version)
+        self.assertIn("reviewer", str(e.exception))
+
+    def test_extra_core_or_home_field_stops(self):
+        self.edit(f"{self.version}/core.json", lambda o: o["fields"].append("reviewText"))
+        with self.assertRaises(SystemExit):
+            deploy.check_data(self.version)
+
+    def test_extra_home_field_stops(self):
+        self.edit("home.json", lambda o: o.__setitem__("reviews", []))
+        with self.assertRaises(SystemExit):
+            deploy.check_data(self.version)
+
+
+class Recorder:
+    """Stands in for subprocess.run; answers the "have this version?" probe."""
+
+    def __init__(self, have=False):
+        self.cmds = []
+        self.have = have
+
+    def __call__(self, cmd, capture_output=False, text=False):
+        self.cmds.append(cmd)
+        out = ("have" if self.have else "need") + "\n" if capture_output else ""
+        return mock.Mock(returncode=0, stdout=out, stderr="")
+
+
+class UploadTest(DeployCase):
+    def upload(self, have=False, remote="public_html/site"):
+        version, names = self.assemble()
+        rec = Recorder(have)
+        with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
+                mock.patch.object(deploy.subprocess, "run", rec), contextlib.redirect_stdout(io.StringIO()):
+            deploy.upload("user@host", remote, version, names)
+        return rec.cmds, version, names
+
+    def test_order_never_shows_a_half_published_site(self):
+        cmds, version, names = self.upload()
+        flat = [" ".join(c) for c in cmds]
+        idx = lambda pat: next(i for i, c in enumerate(flat) if re.search(pat, c))
+        data_part = idx(rf"scp -r -q .*{version} user@host:public_html/site/data/build/{version}\.part")
+        data_mv = idx(rf"mv public_html/site/data/build/{version}\.part")
+        hashed = idx(re.escape(names["app.js"]))
+        swap = idx(r"mv public_html/site/data/build/home\.json\.part .* && mv public_html/site/index\.html\.part")
+        self.assertLess(data_part, data_mv)
+        self.assertLess(data_mv, hashed)
+        self.assertLess(hashed, swap)
+        self.assertIn(f"head -n -{deploy.KEEP_VERSIONS}", flat[swap])
+        self.assertTrue(all(c[0] in ("ssh", "scp") for c in cmds))
+
+    def test_existing_data_folder_is_not_reuploaded(self):
+        cmds, version, _ = self.upload(have=True)
+        self.assertFalse(any(f"{version}.part" in " ".join(c) for c in cmds))
+
+    def test_remote_folder_is_checked(self):
+        for bad in ("public_html; rm -rf ~", "a b", "$(x)"):
+            with self.assertRaises(SystemExit):
+                self.upload(remote=bad)
+
+    def test_main_does_not_upload_without_the_flag(self):
+        with mock.patch("sys.argv", ["deploy.py"]), mock.patch.object(deploy, "upload") as up, \
+                contextlib.redirect_stdout(io.StringIO()):
+            deploy.main()
+        up.assert_not_called()
+
+    def test_upload_needs_a_host(self):
+        with mock.patch("sys.argv", ["deploy.py", "--upload"]), mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(deploy, "upload") as up, contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("TOPSOIL_SSH", None)
+            with self.assertRaises(SystemExit):
+                deploy.main()
+        up.assert_not_called()
+
+
+class HostingTest(unittest.TestCase):
+    def test_htaccess_keeps_data_404s_and_clean_urls(self):
+        ht = (ROOT / "hosting" / ".htaccess").read_text(encoding="utf-8")
+        self.assertIn("RewriteCond %{REQUEST_URI} !^/data/", ht)
+        self.assertIn("RewriteRule ^ index.html [L]", ht)
+
+
+if __name__ == "__main__":
+    unittest.main()

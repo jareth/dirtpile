@@ -1,0 +1,541 @@
+"""Render tests for the Topsoil site: every main screen, at desktop and mobile sizes, in
+light and dark mode, screenshotted and compared with approved baselines.
+
+    py tests/render.py                 render, check and compare with tests/render/baseline/
+    py tests/render.py --update        accept this run's screenshots as the new baselines
+    py tests/render.py --only artist   only screens whose name contains "artist"
+    py tests/render.py --real          the real build (data/build) instead: checks only, no
+                                       baselines (the data changes with every crawl)
+
+Each screen is also checked, whatever the baseline says:
+  - no JavaScript errors, failed requests or console errors
+  - nothing wider than the viewport (no sideways scrolling)
+  - the page background is the right colour for light or dark mode
+  - the screen's own content is there (a heading, results, the suggestion list...)
+and once per run, site/app.js shardOf agrees with build.py shard_of.
+
+The pages are the real site/ files served by serve.py's handler, with data built from the
+invented dataset in tests/fixtures.py at a fixed time, so screenshots only change when
+the site, build.py or the fixtures change. Fonts come from Google Fonts, as on the live
+site: run online, or every screenshot will differ.
+
+The browser is Microsoft Edge (part of Windows) or Chrome, headless, driven over the
+DevTools protocol with the standard library (a minimal WebSocket client below). Set
+TOPSOIL_BROWSER to use another Chromium-based browser.
+
+Output goes to tests/render/output/: each screenshot, a diff image for each mismatch
+(changed pixels in red), and report.html to look through them side by side.
+"""
+import argparse
+import base64
+import contextlib
+import html
+import http.server
+import io
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+
+import build  # noqa: E402
+import serve  # noqa: E402
+from tests import fixtures  # noqa: E402
+
+BASELINE = os.path.join(HERE, "render", "baseline")
+OUTPUT = os.path.join(HERE, "render", "output")
+
+VIEWPORTS = {"desktop": {"width": 1280, "height": 800, "mobile": False},
+             "mobile": {"width": 390, "height": 844, "mobile": True}}
+SCHEMES = {"light": "rgb(243, 243, 240)", "dark": "rgb(18, 17, 23)"}  # --bg in site/style.css
+
+# name -> (path, JS that is true once the screen has drawn, optional JS action after load)
+SCREENS = {
+    "home": ("/", "document.querySelector('#view h1') && document.querySelector('#foot').textContent", None),
+    "home-suggest": ("/", "!document.getElementById('suggest').hidden && "
+                          "document.querySelectorAll('#suggest li').length >= 5", "type:s"),
+    "explore": ("/explore", "document.querySelectorAll('.results > *').length >= 10", None),
+    "explore-filtered": ("/explore?place=QLD&style=shoegaze,dream%20pop&mode=any",
+                         "document.querySelectorAll('.results > *').length >= 1", None),
+    "explore-empty": ("/explore?style=no-such-style", "document.querySelector('.results .empty')", None),
+    "artist": ("/artist/moss-arcade", "document.querySelector('#view h1') && "
+                                      "document.querySelector('#view h1').textContent.includes('Moss Arcade')", None),
+    "artist-long": ("/artist/the-extraordinarily-long-named-collective", "document.querySelector('#view h1')", None),
+    "artist-stub": ("/artist/unsaved-act", "document.querySelector('#view .empty') && "
+                                           "document.querySelector('#view .empty').textContent.includes('Unsaved Act')",
+                    None),
+}
+
+# Applied before each page loads: no transitions or caret blink, and no trail carried over
+# from the screen before (the artist page shows the artists visited this session).
+PAGE_SETUP = """
+sessionStorage.clear();
+addEventListener('DOMContentLoaded', () => {
+  const s = document.createElement('style');
+  s.textContent = '*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}';
+  document.head.appendChild(s);
+});
+"""
+
+PIXEL_TOLERANCE = 40      # per colour channel, for anti-aliasing differences
+MAX_CHANGED = 0.001       # share of pixels that may differ before a screenshot fails
+
+
+# ---------------------------------------------------------------- WebSocket + DevTools
+
+class DevTools:
+    """A minimal WebSocket client for the Chrome DevTools protocol (text frames only)."""
+
+    def __init__(self, ws_url):
+        host, _, path = ws_url[len("ws://"):].partition("/")
+        h, _, p = host.partition(":")
+        self.sock = socket.create_connection((h, int(p)), timeout=60)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                           f"Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("DevTools closed the connection")
+            head += chunk
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise ConnectionError(head.decode(errors="replace"))
+        self.buf = head.split(b"\r\n\r\n", 1)[1]
+        self.next_id = 0
+        self.events = []
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(1 << 20)
+            if not chunk:
+                raise ConnectionError("DevTools closed the connection")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _send(self, text):
+        data = text.encode()
+        head = bytes([0x81])
+        n = len(data)
+        if n < 126:
+            head += bytes([0x80 | n])
+        elif n < 1 << 16:
+            head += bytes([0x80 | 126]) + struct.pack(">H", n)
+        else:
+            head += bytes([0x80 | 127]) + struct.pack(">Q", n)
+        mask = os.urandom(4)
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _recv(self):
+        parts = []
+        while True:
+            b0, b1 = self._read(2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            payload = self._read(n)
+            op = b0 & 0x0F
+            if op == 8:
+                raise ConnectionError("DevTools closed the connection")
+            if op in (0, 1):
+                parts.append(payload)
+                if b0 & 0x80:
+                    return json.loads(b"".join(parts))
+
+    def call(self, method, **params):
+        self.next_id += 1
+        my_id = self.next_id
+        self._send(json.dumps({"id": my_id, "method": method, "params": params}))
+        while True:
+            msg = self._recv()
+            if msg.get("id") == my_id:
+                if "error" in msg:
+                    raise RuntimeError(f"{method}: {msg['error']}")
+                return msg.get("result", {})
+            if "method" in msg:
+                self.events.append(msg)
+
+    def pump(self, seconds):
+        """Collect events for a while (no command pending)."""
+        self.sock.settimeout(seconds)
+        try:
+            while True:
+                self.events.append(self._recv())
+        except (socket.timeout, TimeoutError):
+            pass
+        finally:
+            self.sock.settimeout(60)
+
+    def js(self, expression, await_promise=False):
+        r = self.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=await_promise)
+        if "exceptionDetails" in r:
+            raise RuntimeError(f"{expression[:60]}: {r['exceptionDetails'].get('text')} "
+                               f"{(r['exceptionDetails'].get('exception') or {}).get('description', '')}")
+        return r["result"].get("value")
+
+
+def find_browser():
+    candidates = [os.environ.get("TOPSOIL_BROWSER"),
+                  r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                  r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                  r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                  shutil.which("msedge"), shutil.which("google-chrome"), shutil.which("chromium"),
+                  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+    sys.exit("No Edge or Chrome found; set TOPSOIL_BROWSER to a Chromium-based browser.")
+
+
+@contextlib.contextmanager
+def browser():
+    profile = tempfile.mkdtemp(prefix="topsoil-render-")
+    proc = subprocess.Popen([find_browser(), "--headless=new", "--remote-debugging-port=0",
+                             f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                             "--disable-extensions", "--disable-sync", "--hide-scrollbars", "--mute-audio",
+                             "--force-color-profile=srgb", "--disable-background-networking",
+                             "--disable-features=Translate,msEdgeSidebarV2,msUndersideButton",
+                             "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        port_file = os.path.join(profile, "DevToolsActivePort")
+        for _ in range(200):
+            if os.path.exists(port_file) and open(port_file).read().strip():
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit("The browser didn't start its DevTools server.")
+        port = open(port_file).read().split()[0]
+        for _ in range(50):
+            pages = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list"))
+            pages = [p for p in pages if p.get("type") == "page"]
+            if pages:
+                break
+            time.sleep(0.1)
+        dt = DevTools(pages[0]["webSocketDebuggerUrl"])
+        yield dt
+    finally:
+        proc.kill()
+        proc.wait()
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- site server
+
+@contextlib.contextmanager
+def site_server(data_dir):
+    """serve.py's handler, with the data folder pointed at data_dir/ (holding build/)."""
+    old = serve.DATA
+    serve.DATA = data_dir
+
+    class Quiet(serve.Handler):
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                             lambda *a, **k: Quiet(*a, directory=serve.SITE, **k))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        serve.DATA = old
+
+
+# ---------------------------------------------------------------- one screen
+
+def wait_for(dt, condition, timeout=45):
+    """Wait until `condition` (JS) is true and the network has been idle for a moment."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        dt.pump(0.25)
+        if not inflight(dt) and dt.js(f"!!({condition})"):
+            dt.js("document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => "
+                  "requestAnimationFrame(r))))", await_promise=True)
+            dt.pump(0.2)
+            if not inflight(dt):
+                return True
+    return False
+
+
+def inflight(dt):
+    pending = set()
+    for e in dt.events:
+        m, p = e.get("method"), e.get("params", {})
+        if m == "Network.requestWillBeSent":
+            pending.add(p["requestId"])
+        elif m in ("Network.loadingFinished", "Network.loadingFailed"):
+            pending.discard(p["requestId"])
+    return len(pending)
+
+
+def problems_in_events(events):
+    """Errors seen while a screen loaded. A request that failed and then succeeded on a
+    retry is not one: app.js retries dropped connections, which serve.py sometimes has."""
+    urls, ok, failed, out = {}, set(), [], []
+    for e in events:
+        m, p = e.get("method"), e.get("params", {})
+        if m == "Network.requestWillBeSent":
+            urls[p["requestId"]] = p["request"]["url"]
+        elif m == "Network.responseReceived":
+            if p["response"]["status"] < 400:
+                ok.add(p["response"]["url"])
+            else:
+                failed.append((p["response"]["url"], f"HTTP {p['response']['status']}: {p['response']['url']}"))
+        elif m == "Network.loadingFailed" and not p.get("canceled"):
+            url = urls.get(p["requestId"], "?")
+            failed.append((url, f"request failed: {p.get('errorText')} {url}"))
+        elif m == "Log.entryAdded" and p["entry"]["level"] == "error":
+            failed.append((p["entry"].get("url"), f"browser error: {p['entry']['text']} {p['entry'].get('url', '')}".strip()))
+        elif m == "Runtime.exceptionThrown":
+            d = p["exceptionDetails"]
+            out.append(f"JS error: {(d.get('exception') or {}).get('description') or d.get('text')}")
+        elif m == "Runtime.consoleAPICalled" and p.get("type") in ("error", "assert"):
+            out.append("console error: " + " ".join(str(a.get("value", a.get("description", ""))) for a in p["args"]))
+    out += [msg for url, msg in failed if url not in ok]
+    return sorted(set(out))
+
+
+def render_screen(dt, base, path, ready, action, viewport, scheme):
+    vp = VIEWPORTS[viewport]
+    dt.call("Emulation.setDeviceMetricsOverride", width=vp["width"], height=vp["height"],
+            deviceScaleFactor=1, mobile=vp["mobile"])
+    dt.call("Emulation.setTouchEmulationEnabled", enabled=vp["mobile"])
+    dt.call("Emulation.setEmulatedMedia", media="screen",
+            features=[{"name": "prefers-color-scheme", "value": scheme},
+                      {"name": "prefers-reduced-motion", "value": "reduce"}])
+    dt.events.clear()
+    dt.call("Page.navigate", url=base + path)
+    problems = []
+    if action and action.startswith("type:"):
+        if not wait_for(dt, "document.querySelector('#view h1') && document.getElementById('start')"):
+            problems.append("page did not load")
+        dt.js("document.getElementById('start').focus()")
+        dt.call("Input.insertText", text=action[5:])
+    if not wait_for(dt, ready):
+        problems.append(f"screen did not finish drawing (waiting for: {ready})")
+    layout = dt.js("""(() => {
+        const vw = document.documentElement.clientWidth;
+        const wide = [...document.querySelectorAll('body *')].filter(el => {
+          const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+          return r.width && s.visibility !== 'hidden' && s.position !== 'fixed' && (r.right > vw + 1 || r.left < -1)
+            && !el.closest('.visually-hidden');
+        }).slice(0, 5).map(el => el.tagName.toLowerCase() + (el.className && typeof el.className === 'string'
+            ? '.' + el.className.trim().split(/\\s+/).join('.') : '') + ` (${Math.round(el.getBoundingClientRect().right)}px)`);
+        // Text that runs past its box (a long unbroken word) doesn't widen any element.
+        const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n; (n = walk.nextNode()) && wide.length < 5;) {
+          const r = document.createRange(); r.selectNodeContents(n);
+          const b = r.getBoundingClientRect(), p = n.parentElement;
+          if (b.width && (b.right > vw + 1 || b.left < -1) && !p.closest('.visually-hidden'))
+            wide.push(`text in ${p.tagName.toLowerCase()}${p.className ? '.' + p.className : ''} `
+                      + `"${n.textContent.trim().slice(0, 40)}" (${Math.round(b.right)}px)`);
+        }
+        return {scrollWidth: document.documentElement.scrollWidth, vw,
+                height: Math.ceil(document.documentElement.scrollHeight),
+                bg: getComputedStyle(document.body).backgroundColor,
+                rootBg: getComputedStyle(document.documentElement).backgroundColor, wide};
+    })()""")
+    if layout["scrollWidth"] > layout["vw"]:
+        problems.append(f"page scrolls sideways: {layout['scrollWidth']}px wide in a {layout['vw']}px viewport; "
+                        f"widest: {', '.join(layout['wide']) or '?'}")
+    elif layout["wide"]:
+        problems.append(f"content past the viewport edge (clipped): {', '.join(layout['wide'])}")
+    bg = layout["bg"] if layout["bg"] != "rgba(0, 0, 0, 0)" else layout["rootBg"]
+    if bg != SCHEMES[scheme]:
+        problems.append(f"background is {bg}, expected {SCHEMES[scheme]} for {scheme} mode")
+    problems += problems_in_events(dt.events)
+    height = min(layout["height"], 12000)
+    shot = dt.call("Page.captureScreenshot", format="png", captureBeyondViewport=True,
+                   clip={"x": 0, "y": 0, "width": vp["width"], "height": height, "scale": 1})
+    return base64.b64decode(shot["data"]), problems
+
+
+# ---------------------------------------------------------------- comparing images
+
+COMPARE_JS = """(async (a, b, tol) => {
+  const load = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
+  const [x, y] = await Promise.all([load(a), load(b)]);
+  if (x.width !== y.width || x.height !== y.height)
+    return {size: [x.width, x.height, y.width, y.height]};
+  const c = document.createElement('canvas'); c.width = x.width; c.height = x.height;
+  const g = c.getContext('2d');
+  g.drawImage(x, 0, 0); const p = g.getImageData(0, 0, c.width, c.height);
+  g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(y, 0, 0); const q = g.getImageData(0, 0, c.width, c.height);
+  const out = g.createImageData(c.width, c.height);
+  let changed = 0;
+  for (let i = 0; i < p.data.length; i += 4) {
+    const d = Math.max(Math.abs(p.data[i] - q.data[i]), Math.abs(p.data[i+1] - q.data[i+1]), Math.abs(p.data[i+2] - q.data[i+2]));
+    const grey = (q.data[i] + q.data[i+1] + q.data[i+2]) / 3;
+    if (d > tol) { changed++; out.data.set([255, 0, 0, 255], i); }
+    else out.data.set([grey, grey, grey, 60], i);
+  }
+  g.putImageData(out, 0, 0);
+  return {changed, total: p.data.length / 4, diff: changed ? c.toDataURL('image/png').split(',')[1] : null};
+})"""
+
+
+def compare(dt, baseline_png, actual_png):
+    a = "data:image/png;base64," + base64.b64encode(baseline_png).decode()
+    b = "data:image/png;base64," + base64.b64encode(actual_png).decode()
+    return dt.js(f"{COMPARE_JS}({json.dumps(a)}, {json.dumps(b)}, {PIXEL_TOLERANCE})", await_promise=True)
+
+
+# ---------------------------------------------------------------- report
+
+def write_report(results, real):
+    rows = []
+    for r in results:
+        status = "ok" if r["ok"] else "FAIL"
+        imgs = []
+        if not real and os.path.exists(os.path.join(BASELINE, r["name"] + ".png")):
+            imgs.append(("baseline", os.path.relpath(os.path.join(BASELINE, r["name"] + ".png"), OUTPUT)))
+        imgs.append(("this run", r["name"] + ".png"))
+        if r.get("diff"):
+            imgs.append(("changed pixels", r["name"] + ".diff.png"))
+        cells = "".join(f'<figure><figcaption>{c}</figcaption><a href="{html.escape(s)}">'
+                        f'<img src="{html.escape(s)}" loading="lazy"></a></figure>' for c, s in imgs)
+        notes = "".join(f"<li>{html.escape(n)}</li>" for n in r["notes"])
+        rows.append(f'<section class="{status.lower()}"><h2>{status} · {html.escape(r["name"])}</h2>'
+                    f'<ul>{notes}</ul><div class="imgs">{cells}</div></section>')
+    page = ("<!DOCTYPE html><meta charset=utf-8><title>Topsoil render tests</title><style>"
+            "body{font:14px system-ui;margin:2rem;background:#eee}section{background:#fff;padding:1rem;margin:0 0 1rem}"
+            ".fail h2{color:#c00}.imgs{display:flex;gap:1rem;align-items:flex-start}figure{margin:0;flex:1;max-width:420px}"
+            "img{width:100%;border:1px solid #ccc}</style>"
+            f"<h1>Topsoil render tests{' (real data)' if real else ''}</h1>"
+            f"<p>{sum(r['ok'] for r in results)} of {len(results)} screenshots passed.</p>" + "".join(rows))
+    with open(os.path.join(OUTPUT, "report.html"), "w", encoding="utf-8") as f:
+        f.write(page)
+
+
+# ---------------------------------------------------------------- main
+
+def real_screens():
+    """The real build's screens: the fixture's artist pages become real artists."""
+    with open(os.path.join(ROOT, "data", "build", "home.json"), encoding="utf-8") as f:
+        home = json.load(f)
+    names = home["names"]
+    longest = max(names, key=lambda n: len(n[1]))
+    screens = dict(SCREENS)
+    screens["artist"] = (f"/artist/{home['fresh']['rows'][0][0]}", "document.querySelector('#view h1')", None)
+    screens["artist-long"] = (f"/artist/{longest[0]}", "document.querySelector('#view h1')", None)
+    stub = next(iter(home["stubs"]), None)
+    if stub:
+        screens["artist-stub"] = (f"/artist/{stub}", "document.querySelector('#view .empty')", None)
+    else:
+        screens.pop("artist-stub")
+    screens["explore-filtered"] = (f"/explore?place={home['regions'][0]['region']}",
+                                   "document.querySelectorAll('.results > *').length >= 1", None)
+    return screens
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--update", action="store_true", help="save this run's screenshots as the baselines")
+    ap.add_argument("--only", help="only screens whose name contains this")
+    ap.add_argument("--real", action="store_true", help="use the real build in data/build (checks only)")
+    args = ap.parse_args()
+    if args.real and args.update:
+        sys.exit("--update applies to the fixture data only")
+
+    if os.path.isdir(OUTPUT):
+        shutil.rmtree(OUTPUT)
+    os.makedirs(OUTPUT)
+    os.makedirs(BASELINE, exist_ok=True)
+
+    with contextlib.ExitStack() as stack:
+        if args.real:
+            data_dir = os.path.join(ROOT, "data")
+            screens = real_screens()
+        else:
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="topsoil-data-"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                fixtures.build_site_data(tmp)
+            data_dir = os.path.join(tmp, "data")
+            screens = SCREENS
+        base = stack.enter_context(site_server(data_dir))
+        dt = stack.enter_context(browser())
+        for domain in ("Page", "Runtime", "Network", "Log"):
+            dt.call(f"{domain}.enable")
+        dt.call("Network.setCacheDisabled", cacheDisabled=True)
+        dt.call("Emulation.setFocusEmulationEnabled", enabled=True)  # focus works in a headless page
+        dt.call("Page.addScriptToEvaluateOnNewDocument", source=PAGE_SETUP)
+
+        jobs = [(f"{s}-{v}-{c}", s, v, c) for s in screens for v in VIEWPORTS for c in SCHEMES
+                if not args.only or args.only in s]
+        if not jobs:
+            sys.exit(f"No screens match --only {args.only}: {', '.join(screens)}")
+        results, shots = [], {}
+        for name, screen, viewport, scheme in jobs:
+            path, ready, action = screens[screen]
+            png, notes = render_screen(dt, base, path, ready, action, viewport, scheme)
+            shots[name] = png
+            with open(os.path.join(OUTPUT, name + ".png"), "wb") as f:
+                f.write(png)
+            results.append({"name": name, "notes": notes, "ok": not notes})
+            print(f"{'ok  ' if not notes else 'FAIL'} {name}" + "".join(f"\n       {n}" for n in notes), flush=True)
+
+        # The shard hash must match between Python and JavaScript, or artist pages load
+        # the wrong detail file.
+        dt.call("Page.navigate", url=base + "/")
+        wait_for(dt, "typeof shardOf === 'function'")
+        slugs = ["moss-arcade", "a", "the-extraordinarily-long-named-collective", "reneé-x", "zz-top-99"]
+        js = dt.js(f"{json.dumps(slugs)}.map(shardOf)")
+        py = [build.shard_of(s) for s in slugs]
+        shard_ok = js == py
+        print(f"{'ok  ' if shard_ok else 'FAIL'} shardOf (app.js) matches shard_of (build.py)"
+              + ("" if shard_ok else f": {js} vs {py}"))
+
+        if not args.real:
+            dt.call("Page.navigate", url="about:blank")
+            dt.pump(0.3)
+            for r in results:
+                base_path = os.path.join(BASELINE, r["name"] + ".png")
+                if args.update:
+                    with open(base_path, "wb") as f:
+                        f.write(shots[r["name"]])
+                    continue
+                if not os.path.exists(base_path):
+                    r["notes"].append("no baseline yet: run py tests/render.py --update to accept it")
+                    r["ok"] = False
+                    continue
+                with open(base_path, "rb") as f:
+                    c = compare(dt, f.read(), shots[r["name"]])
+                if c.get("size"):
+                    w0, h0, w1, h1 = c["size"]
+                    r["notes"].append(f"size changed: baseline {w0}x{h0}, now {w1}x{h1}")
+                elif c["changed"] / c["total"] > MAX_CHANGED:
+                    r["notes"].append(f"{c['changed']:,} pixels changed ({c['changed'] / c['total']:.2%})")
+                    r["diff"] = True
+                    with open(os.path.join(OUTPUT, r["name"] + ".diff.png"), "wb") as f:
+                        f.write(base64.b64decode(c["diff"]))
+                if r["notes"] and r["ok"]:
+                    r["ok"] = False
+                    print(f"DIFF {r['name']}: {r['notes'][-1]}")
+
+    write_report(results, args.real)
+    failed = [r["name"] for r in results if not r["ok"]]
+    print(f"\n{len(results) - len(failed)} of {len(results)} screenshots passed"
+          + (f"; baselines updated in {os.path.relpath(BASELINE, ROOT)}" if args.update else "")
+          + f". Report: {os.path.relpath(os.path.join(OUTPUT, 'report.html'), ROOT)}")
+    if failed or not shard_ok:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

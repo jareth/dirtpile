@@ -1,0 +1,231 @@
+"""build.py: normalising tags and Sounds Like, related artists, and the files the site loads.
+Runs the whole build on the invented dataset in tests/fixtures.py."""
+import collections
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+import build
+from tests import fixtures as fx
+
+
+class TextTest(unittest.TestCase):
+    def test_split_list(self):
+        self.assertEqual(build.split_list("a, b;c / d|e\n f,, "), ["a", "b", "c", "d", "e", "f"])
+        self.assertEqual(build.split_list([{"name": "x"}, "y"]), ["x", "y"])
+        self.assertEqual(build.split_list(None), [])
+
+    def test_norm_tag(self):
+        place = build.build_place_words({("Sunshine Coast", "qld")})
+        self.assertEqual(build.norm_tag("#Hip-Hop", place), "hip hop")
+        self.assertEqual(build.norm_tag("RnB", place), "r&b")
+        self.assertEqual(build.norm_tag("Drum N Bass", place), "drum and bass")
+        self.assertEqual(build.norm_tag("dream-pop!", place), "dream pop")
+        for dropped in ("Australian", "QLD", "#sunshinecoastmusic", "", "x" * 31, "one two three four five"):
+            self.assertIsNone(build.norm_tag(dropped, place), dropped)
+
+    def test_ref_key(self):
+        self.assertEqual(build.ref_key("The Beatles!"), "beatles")
+        self.assertEqual(build.ref_key("Boy & Bear"), build.ref_key("boy and bear"))
+
+    def test_joined_refs(self):
+        refs = {"a": ["Adele", "Reneé Rapp"], "b": ["Adele"], "c": ["Fleetwood Mac", "Adele"],
+                "d": ["Nick Cave & The Bad Seeds"], "e": ["Nick Cave & The Bad Seeds"],
+                "f": ["Adele and Reneé Rapp", "Anna Kendrick & Adele", "Angus and Julia Stone",
+                      "Eliza & The Delusionals", "Moss and Fern"]}
+        split = build.joined_ref_splitter(refs, {build.ref_key("Moss and Fern")})
+        self.assertEqual(split("Adele and Reneé Rapp"), ["Adele", "Reneé Rapp"])   # both cited alone
+        self.assertEqual(split("Anna Kendrick & Adele"), ["Anna Kendrick", "Adele"])  # Adele cited by 3
+        self.assertEqual(split("Angus and Julia Stone"), ["Angus and Julia Stone"])
+        self.assertEqual(split("Eliza & The Delusionals"), ["Eliza & The Delusionals"])
+        self.assertEqual(split("Nick Cave & The Bad Seeds"), ["Nick Cave & The Bad Seeds"])  # cited whole twice
+        self.assertEqual(split("Moss and Fern"), ["Moss and Fern"])  # a saved artist's name
+
+    def test_merge_typos(self):
+        c = collections.Counter({"radiohead": 9, "radioheaad": 1, "tameimpala": 5, "abc": 1, "abd": 1})
+        self.assertEqual(build.merge_typos(c), {"radioheaad": "radiohead"})
+
+    def test_genre_name(self):
+        self.assertEqual([build.genre_name(g) for g in ("r_b", "hip_hop", "indie", "heavy_metal")],
+                         ["R&B", "Hip Hop", "Indie", "Heavy Metal"])
+
+    def test_review_dates_counts_each_review_once(self):
+        a = fx.review("r1", 1, "t1")
+        dup = dict(a, id="r1-again")  # same reviewer, track and text posted twice
+        dropped = [{"id": "r2", "reviewedOn": fx.iso(50)}, {"id": "r1", "reviewedOn": fx.iso(1)}]
+        self.assertEqual(len(build.review_dates([a, dup], dropped, [a])), 2)
+
+    def test_shard_of(self):
+        # FNV-1a; site/app.js shardOf must agree (the render tests check it in a browser).
+        self.assertEqual(build.shard_of(""), f"{0x811C9DC5 % 256:02x}")
+        self.assertRegex(build.shard_of("moss-arcade"), r"^[0-9a-f]{2}$")
+        shards = {build.shard_of(f"artist-{i}") for i in range(2000)}
+        self.assertGreater(len(shards), 240)
+
+    def test_freshness(self):
+        now = fx.NOW
+        new = {"latestUpload": now.date().isoformat(), "reviewBuzz": 0, "plays90": 0}
+        old = {"latestUpload": "2020-01-01", "reviewBuzz": 0, "plays90": 0}
+        buzz = {"latestUpload": None, "reviewBuzz": 20, "plays90": 3}
+        self.assertAlmostEqual(build.freshness(new, now), 2 * __import__("math").exp(-0.5 / 60), places=3)
+        self.assertLess(build.freshness(old, now), 0.01)
+        self.assertGreater(build.freshness(buzz, now), 1.8)
+
+    def test_reason_text(self):
+        self.assertEqual(build.reason_text(build.R_REVIEWED, None, "A", "B"), "A reviewed B")
+        self.assertEqual(build.reason_text(build.R_SHARED_TAG, "shoegaze", "A", "B"), "both tagged shoegaze")
+
+
+class BuildCase(unittest.TestCase):
+    """Builds the fixture dataset once for the class."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        cls.index = fx.build_site_data(cls.root)
+        cls.docs = {d["slug"]: d for d in cls.index["artists"]}
+        cls.out = cls.root / "data" / "build"
+        cls.home = json.loads((cls.out / "home.json").read_text(encoding="utf-8"))
+        cls.version = cls.home["version"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def related(self, slug):
+        return {r["slug"]: [x[0] for x in r["reasons"]] for r in self.docs[slug]["related"]}
+
+
+class IndexTest(BuildCase):
+    def test_counts_and_gone_artists(self):
+        self.assertEqual(self.index["counts"], {"artists": 65, "stubs": 1, "episodes": 1, "gone": 1})
+        self.assertNotIn("gone-band", self.docs)
+        self.assertFalse(any(r["slug"] == "gone-band" for d in self.docs.values() for r in d["related"]))
+
+    def test_artist_document(self):
+        d = self.docs["moss-arcade"]
+        self.assertEqual((d["name"], d["region"], d["state"], d["genres"]), ("Moss Arcade", "Brisbane", "QLD",
+                                                                            ["Indie", "Rock"]))
+        self.assertEqual(set(d["tags"]), {"jangle pop", "dream pop", "shoegaze"})  # "Brisbane" is a place
+        self.assertEqual(d["soundsLike"], ["Paper Lanterns", "Velvet Kites"])        # lead-in words removed
+        self.assertEqual(d["latestUpload"], "2026-12-01")  # the homepage's newer upload counts
+        self.assertEqual(d["reviews"], 12)                 # the page's total, not just the newest 20
+        self.assertEqual(d["plays"], 1)                    # the episode saved twice counts once
+        self.assertEqual(d["pick"], "Low Tide")
+        self.assertEqual(set(d["links"]), {"spotify", "instagram"})
+        self.assertEqual(d["playedOn"], ["triplej"])
+
+    def test_place_hashtags_and_joined_refs(self):
+        d = self.docs["ember-lane"]
+        self.assertNotIn("melbournemusic", " ".join(d["tags"]))
+        self.assertEqual(d["soundsLike"], ["Bass Theory", "Night Owls"])
+
+    def test_history_feeds_dates_and_links(self):
+        d = self.docs["tidal-hum"]
+        self.assertEqual(d["latestUpload"], "2026-11-11")
+        self.assertEqual(d["lastReviewed"], fx.iso(70)[:10])  # a review that dropped off the page
+        self.assertIn(build.R_REVIEWED_BY, self.related("tidal-hum")["salt-choir"])
+
+    def test_related_reasons(self):
+        self.assertEqual(self.related("moss-arcade")["tidal-hum"][:2], [build.R_REVIEWED_BY, build.R_CITED_BY])
+        self.assertEqual(self.related("tidal-hum")["moss-arcade"][:2], [build.R_REVIEWED, build.R_SAYS_LIKE])
+        self.assertEqual(self.docs["moss-arcade"]["related"][0]["slug"], "tidal-hum")  # direct links rank first
+
+    def test_related_lists_are_sorted_and_capped(self):
+        for d in self.docs.values():
+            scores = [(-r["score"], r["slug"]) for r in d["related"]]
+            self.assertEqual(scores, sorted(scores))
+            self.assertLessEqual(len(scores), build.RELATED_PER_ARTIST)
+            self.assertNotIn(d["slug"], [r["slug"] for r in d["related"]])
+
+    def test_linked_only_artists_become_stubs(self):
+        self.assertEqual(self.index["stubs"], {"unsaved-act": "Unsaved Act"})
+        self.assertIn("unsaved-act", self.related("ember-lane"))
+
+    def test_regions_and_styles(self):
+        regions = {r["region"]: r for r in self.index["regions"]}
+        self.assertEqual(regions["Melbourne"]["aliases"], ["Naarm"])
+        self.assertEqual(sum(r["artists"] for r in regions.values()), 65)
+        counts = [s["artists"] for s in self.index["styles"]]
+        self.assertEqual(counts, sorted(counts, reverse=True))
+
+
+class SiteFilesTest(BuildCase):
+    def test_layout(self):
+        folder = self.out / self.version
+        self.assertEqual(self.version, "20261201T120000")
+        self.assertEqual(len(list((folder / "details").glob("*.json"))), build.SHARDS)
+        self.assertFalse(list(self.out.rglob("*.tmp")))
+
+    def test_core_rows_and_detail_shards(self):
+        core = json.loads((self.out / self.version / "core.json").read_text(encoding="utf-8"))
+        self.assertEqual(core["fields"], build.CORE_FIELDS)
+        slugs = [r[0] for r in core["rows"]]
+        self.assertEqual(slugs, sorted(slugs))
+        shard = json.loads((self.out / self.version / "details" / f"{build.shard_of('moss-arcade')}.json")
+                           .read_text(encoding="utf-8"))
+        det = shard["moss-arcade"]
+        self.assertEqual(set(det), {"summary", "soundsLike", "links", "related"})
+        row, score, *reasons = det["related"][0]
+        self.assertEqual(slugs[row], "tidal-hum")  # related artists point at core rows
+        ember = json.loads((self.out / self.version / "details" / f"{build.shard_of('ember-lane')}.json")
+                           .read_text(encoding="utf-8"))["ember-lane"]
+        self.assertIn("unsaved-act", [r[0] for r in ember["related"]])  # linked-only: by slug
+
+    def test_home(self):
+        self.assertEqual(set(self.home), {"version", "builtAt", "counts", "airplayFrom", "regions", "stubs",
+                                          "styles", "names", "fresh", "states"})
+        self.assertTrue(all(c >= 2 for _, c in self.home["styles"]))
+        self.assertEqual(len(self.home["fresh"]["rows"]), build.HOME_FRESH)
+        self.assertEqual(self.home["fresh"]["rows"][0][0], "ember-lane")  # uploaded yesterday, 9 reviews
+        self.assertEqual(sum(self.home["states"].values()), 65)
+
+    def test_nothing_private_is_published(self):
+        """No fans' names, review text or ratings reach the site (readme, Reviews)."""
+        text = "".join(p.read_text(encoding="utf-8") for p in self.out.rglob("*.json"))
+        for leak in ("Test Listener", "Lovely.", '"rating"', '"body"', "u-fan-"):
+            self.assertNotIn(leak, text)
+
+    def test_builds_are_deterministic(self):
+        with tempfile.TemporaryDirectory() as other:
+            fx.build_site_data(other)
+            for p in self.out.rglob("*.json"):
+                q = Path(other) / p.relative_to(self.root)
+                self.assertEqual(p.read_bytes(), q.read_bytes(), p.name)
+
+    def test_old_versions_are_pruned(self):
+        with tempfile.TemporaryDirectory() as other:
+            for old in ("20200101T000000", "20210101T000000", "20220101T000000"):
+                os.makedirs(os.path.join(other, "data", "build", old))
+            Path(other, "data", "build", "explore.js").parent.mkdir(parents=True, exist_ok=True)
+            Path(other, "data", "build", "explore.js").write_text("old")
+            fx.build_site_data(other)
+            left = sorted(os.listdir(os.path.join(other, "data", "build")))
+            self.assertEqual(left, ["20220101T000000", "20261201T120000", "home.json"])
+
+
+class MainTest(unittest.TestCase):
+    def test_show_prints_reasons_in_words(self):
+        with tempfile.TemporaryDirectory() as root:
+            fx.write_raw(root)
+            cwd = os.getcwd()
+            os.chdir(root)
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), unittest.mock.patch("sys.argv", ["build.py", "--show", "tidal-hum"]):
+                    build.main()
+            finally:
+                os.chdir(cwd)
+            doc = json.loads(out.getvalue())
+            self.assertIn("Tidal Hum reviewed Moss Arcade", doc["related"][0]["reasons"])
+            self.assertFalse(os.path.exists(os.path.join(root, "data", "build")))  # --show writes nothing
+
+
+if __name__ == "__main__":
+    unittest.main()

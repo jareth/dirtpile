@@ -1,0 +1,676 @@
+#!/usr/bin/env python3
+"""
+Artist discovery crawler for triple j Unearthed.
+
+There is no public list of all artists, so this finds them from three sources and
+fetches each artist page once:
+
+  1. Radio episode tracklists, listed in the Unearthed sitemap (every play links to
+     the artist's Unearthed page).
+  2. The homepage, whose 75 newest tracks cover about a week of uploads.
+  3. Links on artist pages: artists who reviewed their tracks, and tracks they reviewed.
+
+Every slug found goes into a queue; `artists` works through it, and each artist page
+adds more. All progress is saved after every request, so any command can be stopped
+(Ctrl+C) and run again to carry on.
+
+Saved artists are also recrawled when the raw files show their saved copy is out of
+date (see plan_recrawls): a new upload, review, popular track or new played title seen
+after the last fetch, or a review of theirs on another artist's page; plus an
+age-based refresh by activity. `artists` plans these at the start of each run and does
+triggered recrawls first, then new artists (including ones found during the run),
+then age refreshes. Each fetch appends to
+data/raw/history/<slug>.json (see history.py).
+
+Run only one command at a time: each keeps the state in memory and saves it after every
+request, so two runs overwrite each other's changes.
+
+Commands (network ones wait 15s+ between requests):
+    py crawl.py status                       queue and file counts (offline)
+    py crawl.py rebuild                      rebuild the queue from raw files (offline)
+    py crawl.py due                          plan recrawls and list them (offline)
+    py crawl.py sitemap                      fetch the episode list (1 request)
+    py crawl.py homepage                     save a homepage snapshot (1 request)
+    py crawl.py episodes --limit 200         fetch unsaved episodes, newest first
+    py crawl.py artists --max-hours 8        recrawl artists that are due, and fetch new ones
+
+Common options: --contact EMAIL_OR_URL (added to the User-Agent), --delay SECONDS
+(min 15), --limit N, --max-hours H.
+
+Output (raw, as the site provides it; see readme.md):
+    data/raw/sitemap/<timestamp>.json             episode URLs from the sitemap
+    data/raw/homepage/<timestamp>.json            homepage sections (tracks, latest reviews)
+    data/raw/episodes/<program>/<id>.json         episode page content and tracklist
+    data/raw/artists/<slug>.json                  artist record (latest fetch)
+    data/raw/history/<slug>.json                  fetch history: counts, what dropped off
+    data/state/crawl.json                         queues, 404s and failures (rebuildable)
+"""
+import argparse
+import datetime as dt
+import gzip
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+import history
+from fetch import BASE, Fetcher, now_iso, user_agent, write_json
+from page_data import (PageFormatError, artist_slugs, clean_page_props,
+                       extract_artist, extract_episode, find_props)
+
+SITEMAP_URL = f"{BASE}/sitemaps/sitemap-triplejunearthed-0.xml.gz"
+HOME_URL = f"{BASE}/triplejunearthed"
+ARTIST_URL = f"{BASE}/triplejunearthed/artist/{{slug}}"
+# /triplejunearthed/programs/<program>/[<show-slug>/]<episode id>
+EPISODE_RE = re.compile(r"/triplejunearthed/programs/([a-z0-9-]+)/(?:([a-z0-9-]+)/)?(\d+)/?$")
+# Sitemap groups ("<program>/<show-slug>") whose pages have tracklists (checked Dec 2026).
+# Not included: program-unearthed (articles, audio clips, and a "triple-j-unearthed"
+# show whose newest page had no tracklist), the podcast, and older pages with no show
+# slug. Use --shows all, or name groups, to fetch others.
+GENRE_SHOWS = ["always", "cadence", "crush", "drift", "flow-state", "in-the-pit",
+               "new-music-hour", "slow-burn", "spiral", "warehouse"]
+DEFAULT_SHOWS = ",".join(["unearthed-tops/tops"] + [f"{s}/{s}" for s in GENRE_SHOWS])
+MAX_CONSECUTIVE_FAILURES = 5
+MAX_ATTEMPTS_PER_ITEM = 3  # across runs, before an item is set aside
+EMPTY_PAGES_TO_STOP_GROUP = 10  # pages in a row with no plays before skipping a group's older pages
+
+# Age-based refresh: (last activity within N days, refetch after M days). Activity is the
+# newest upload or review we know of. Artists with no activity in a year: yearly.
+REFRESH_TIERS = [(60, 28), (180, 75)]
+REFRESH_DORMANT_DAYS = 365
+POPULAR_REFRESH_DAYS = 7  # a popular track or track of the day refetches if our copy is older
+MISSING_RECHECK_DAYS = 365  # 404'd slugs are tried again after this long
+
+
+def stamp():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+# --- State ------------------------------------------------------------------
+
+class State:
+    """Crawl progress in data/state/crawl.json.
+
+    queue:   slug -> {"found": time, "via": where it was first seen}, in discovery order
+    recrawl: slug -> {"since": time first due, "reasons": [...], "triggered": bool};
+             saved artists due a refetch, replaced by each plan_recrawls()
+    missing: slug or episode URL -> time of the 404
+    failed:  slug or episode URL -> {"count": n, "error": last error}
+    exhausted: sitemap group -> episode id; that group's pages at or below this id are
+             skipped, after EMPTY_PAGES_TO_STOP_GROUP newer pages in a row had no plays
+    Saved raw files are the record of what's done; this file can be rebuilt from them.
+    """
+
+    def __init__(self, raw, path):
+        self.raw = Path(raw)
+        self.path = Path(path)
+        data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        self.queue = data.get("queue", {})
+        self.missing = data.get("missing", {})
+        self.failed = data.get("failed", {})
+        self.exhausted = data.get("exhausted", {})
+        self.recrawl = data.get("recrawl", {})
+
+    def save(self):
+        write_json(self.path, {"updatedAt": now_iso(), "queue": self.queue,
+                               "recrawl": self.recrawl, "missing": self.missing,
+                               "failed": self.failed, "exhausted": self.exhausted})
+
+    def artist_path(self, slug):
+        return self.raw / "artists" / f"{slug}.json"
+
+    def saved_artists(self):
+        return {p.stem for p in (self.raw / "artists").glob("*.json")}
+
+    def enqueue(self, slugs, via):
+        added = 0
+        for slug in sorted(slugs):
+            if slug in self.queue or slug in self.missing or self.artist_path(slug).exists():
+                continue
+            self.queue[slug] = {"found": now_iso(), "via": via}
+            added += 1
+        return added
+
+    def record_failure(self, key, error):
+        f = self.failed.setdefault(key, {"count": 0})
+        f["count"] += 1
+        f["error"] = repr(error)[:300]
+        return f["count"]
+
+
+# --- Running a batch of requests -------------------------------------------
+
+class Batch:
+    """Applies --limit, --max-hours and the consecutive-failure stop."""
+
+    def __init__(self, limit, max_hours):
+        self.limit = limit
+        self.deadline = time.monotonic() + max_hours * 3600 if max_hours else None
+        self.done = 0
+        self.consecutive_failures = 0
+
+    def more(self):
+        if self.limit is not None and self.done >= self.limit:
+            print(f"Reached --limit {self.limit}.")
+            return False
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            print("Reached --max-hours.")
+            return False
+        return True
+
+    def ok(self):
+        self.done += 1
+        self.consecutive_failures = 0
+
+    def fail(self):
+        self.done += 1
+        self.consecutive_failures += 1
+        if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+            print(f"{MAX_CONSECUTIVE_FAILURES} failures in a row; stopping so we don't hammer the site.")
+            return False
+        return True
+
+
+# --- Sitemap ----------------------------------------------------------------
+
+def latest(folder):
+    files = sorted(Path(folder).glob("*.json"))
+    return files[-1] if files else None
+
+
+def show_key(ep):
+    """The page's sitemap group, "<program>/<show-slug>" ("<program>/-" if none)."""
+    m = EPISODE_RE.search(ep["url"])
+    return f"{m.group(1)}/{m.group(2) or '-'}" if m else f"{ep['program']}/?"
+
+
+def show_filter(shows):
+    """Return a test for --shows: "all", or comma-separated "program/show" or "program"."""
+    wanted = {x.strip() for x in (shows or "").split(",") if x.strip()}
+    if not wanted or "all" in wanted:
+        return lambda ep: True
+    return lambda ep: show_key(ep) in wanted or ep["program"] in wanted
+
+
+def parse_sitemap(xml):
+    urls = re.findall(r"<loc>\s*(.*?)\s*</loc>", xml)
+    episodes, other = [], []
+    for u in urls:
+        m = EPISODE_RE.search(u)
+        if m:
+            episodes.append({"url": u, "program": m.group(1), "id": m.group(3)})
+        else:
+            other.append(u)
+    return episodes, other
+
+
+def cmd_sitemap(state, fetcher, args):
+    print(f"Fetching {SITEMAP_URL}", flush=True)
+    body = fetcher.get_bytes(SITEMAP_URL)
+    if body is None:
+        sys.exit("Sitemap not found (404).")
+    if body[:2] == b"\x1f\x8b":
+        body = gzip.decompress(body)
+    episodes, other = parse_sitemap(body.decode("utf-8", errors="replace"))
+    if not episodes:
+        sys.exit("No episode URLs in the sitemap; its structure may have changed.")
+    path = state.raw / "sitemap" / f"{stamp()}.json"
+    write_json(path, {"crawledAt": now_iso(), "url": SITEMAP_URL,
+                      "episodes": episodes, "otherUrls": other})
+    groups = {}
+    for e in episodes:
+        groups[show_key(e)] = groups.get(show_key(e), 0) + 1
+    print(f"{len(episodes)} program pages, {len(other)} other URLs -> {path}")
+    print("By group: " + ", ".join(f"{k} ({v})" for k, v in sorted(groups.items(), key=lambda x: -x[1]) if v > 2))
+
+
+# --- Homepage ---------------------------------------------------------------
+
+def cmd_homepage(state, fetcher, args):
+    print(f"Fetching {HOME_URL}", flush=True)
+    html = fetcher.get(HOME_URL)
+    if html is None:
+        sys.exit("Homepage not found (404).")
+    try:
+        # The props holding every homepage section: tracksShowcase (newest, popular and
+        # track of the day) and reviewsShowcase (latest reviews), among others.
+        sections, meta = find_props(html, "reviewsShowcase")
+    except PageFormatError as e:
+        print(f"Homepage: {e}; saving the track lists only", flush=True)
+        try:
+            showcase, meta = find_props(html, "discoverTracks")
+        except PageFormatError as e2:
+            sys.exit(f"Homepage: {e2}")
+        sections = {"tracksShowcase": showcase}
+    sections = clean_page_props(sections)
+    path = state.raw / "homepage" / f"{stamp()}.json"
+    write_json(path, {"crawledAt": now_iso(), "url": HOME_URL, **meta, **sections})
+    added = state.enqueue(artist_slugs(sections), f"homepage:{path.stem}")
+    state.save()
+    tracks = len((sections.get("tracksShowcase") or {}).get("discoverTracks") or [])
+    reviews = len((sections.get("reviewsShowcase") or {}).get("reviews") or [])
+    print(f"{tracks} new tracks and {reviews} reviews saved -> {path}; {added} new artists queued. "
+          f"Recrawls are planned at the start of the next `artists` run.")
+
+
+# --- Episodes ---------------------------------------------------------------
+
+def episode_path(state, ep):
+    return state.raw / "episodes" / ep["program"] / f"{ep['id']}.json"
+
+
+def pending_episodes(state, args):
+    sm = latest(state.raw / "sitemap")
+    if sm is None:
+        sys.exit("No sitemap saved yet. Run: py crawl.py sitemap")
+    episodes = json.loads(sm.read_text(encoding="utf-8"))["episodes"]
+    wanted = show_filter(args.shows)
+    todo = [e for e in episodes
+            if wanted(e)
+            and int(e["id"]) > int(state.exhausted.get(show_key(e), 0))
+            and e["url"] not in state.missing
+            and state.failed.get(e["url"], {}).get("count", 0) < MAX_ATTEMPTS_PER_ITEM
+            and not episode_path(state, e).exists()]
+    todo.sort(key=lambda e: int(e["id"]), reverse=True)  # ids rise over time: newest first
+    return sm, todo
+
+
+def cmd_episodes(state, fetcher, args):
+    sm, todo = pending_episodes(state, args)
+    print(f"{len(todo)} episodes to fetch (from {sm.name})", flush=True)
+    batch = Batch(args.limit, args.max_hours)
+    empty_run = {}  # sitemap group -> pages in a row with no plays, this run
+    for ep in todo:
+        if not batch.more():
+            break
+        group = show_key(ep)
+        if int(ep["id"]) <= int(state.exhausted.get(group, 0)):
+            continue
+        label = f"[{batch.done + 1}/{len(todo)}] {ep['program']}/{ep['id']}"
+        try:
+            html = fetcher.get(ep["url"])
+            if html is None:
+                state.missing[ep["url"]] = now_iso()
+                state.save()
+                batch.ok()
+                print(f"{label}: 404", flush=True)
+                continue
+            data, meta = extract_episode(html)
+            path = episode_path(state, ep)
+            write_json(path, {"crawledAt": now_iso(), "url": ep["url"], **meta,
+                              "program": ep["program"], "episodeId": ep["id"], "data": data})
+            tracklist = (data.get("documentProps") or {}).get("tracklistPrepared") or {}
+            items = tracklist.get("items") or []
+            total = (tracklist.get("pagination") or {}).get("total")
+            # Whole page, not just the tracklist: articles link artists in their text.
+            added = state.enqueue(artist_slugs(data), f"episode:{ep['program']}/{ep['id']}")
+            state.failed.pop(ep["url"], None)
+            empty_run[group] = 0 if items else empty_run.get(group, 0) + 1
+            if empty_run[group] >= EMPTY_PAGES_TO_STOP_GROUP:
+                state.exhausted[group] = ep["id"]
+                print(f"  {EMPTY_PAGES_TO_STOP_GROUP} {group} pages in a row had no plays; "
+                      f"skipping its pages from id {ep['id']} down (see `exhausted` in the state file)")
+            state.save()
+            batch.ok()
+            note = f" (tracklist total {total}, only {len(items)} on page)" if total and total > len(items) else ""
+            print(f"{label}: {len(items)} plays, {added} new artists queued{note}", flush=True)
+        except PermissionError as e:
+            sys.exit(str(e))
+        except Exception as e:
+            state.record_failure(ep["url"], e)
+            state.save()
+            print(f"{label}: FAILED {e!r}", flush=True)
+            if not batch.fail():
+                break
+    print(f"Done: {batch.done} requests. Queue now {len(state.queue)} artists.")
+
+
+# --- Recrawl planning (offline) -------------------------------------------
+
+def parse_time(s):
+    if not s:
+        return None
+    try:
+        return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def iter_raw(folder):
+    for p in sorted(Path(folder).rglob("*.json")):
+        try:
+            yield p, json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"  skipping unreadable {p}: {e}")
+
+
+def artist_summaries(state):
+    """slug -> what the saved copy holds: fetch time, known tracks/titles/reviews,
+    newest activity, and whether the artist is gone (404 on the last fetch)."""
+    out = {}
+    for p, rec in iter_raw(state.raw / "artists"):
+        h = history.load_history(state.raw, p.stem)
+        k = history.known(rec, h)
+        pp = rec.get("pageProps") or {}
+        dates = [parse_time(t.get("uploadedOn")) for t in history.shown_tracks(rec)]
+        dates += [parse_time(r.get("reviewedOn")) for r in (pp.get("reviewsOnArtist") or {}).get("reviews") or []]
+        for f in h.get("fetches") or []:
+            dates += [parse_time(t.get("uploadedOn")) for t in f.get("droppedTracks") or []]
+            dates += [parse_time(r.get("reviewedOn")) for r in f.get("droppedReviews") or []]
+        dates = [d for d in dates if d]
+        out[p.stem] = {"crawledAt": parse_time(rec.get("crawledAt")), "known": k,
+                       "active": max(dates) if dates else None, "gone": history.is_gone(h),
+                       "reviewsByUser": pp.get("reviewsByUser")}
+    return out
+
+
+def plan_recrawls(state, verbose=True):
+    """Work out which saved artists are due a refetch, from the raw files alone.
+
+    Triggers only fire on evidence newer than our saved copy, so once an artist is
+    refetched its triggers clear:
+      upload    a homepage snapshot taken after our fetch lists a track we don't know
+      review    a homepage review of their track, posted after our fetch, that we don't have
+      popular   their track is popular / track of the day, and our copy is over a week old
+      played    a track title we don't know was first played after our fetch
+      reviewed  another artist's page shows a review of their track posted after our fetch
+      age       no fetch for a while; how long depends on how active they are
+    Also puts 404'd slugs back in the queue after MISSING_RECHECK_DAYS.
+    """
+    now = dt.datetime.now(dt.timezone.utc)
+    t0 = time.monotonic()
+    arts = artist_summaries(state)
+    due = {}
+
+    def flag(slug, reason, triggered=True):
+        a = arts.get(slug)
+        if not a or a["gone"]:
+            return
+        d = due.setdefault(slug, {"reasons": set(), "triggered": False})
+        d["reasons"].add(reason)
+        d["triggered"] |= triggered
+
+    def newer(slug, when):
+        a = arts.get(slug)
+        return a and when and (a["crawledAt"] is None or when > a["crawledAt"])
+
+    # Homepage snapshots
+    for p, snap in iter_raw(state.raw / "homepage"):
+        taken = parse_time(snap.get("crawledAt"))
+        ts = snap.get("tracksShowcase") or {}
+        for t in ts.get("discoverTracks") or []:
+            slug = (t.get("artist") or {}).get("slug")
+            if newer(slug, taken) and t.get("id") not in arts[slug]["known"]["tracks"]:
+                flag(slug, "upload")
+        totd = ts.get("trackOfTheDay")
+        for t in (ts.get("popularTracks") or []) + ([totd] if isinstance(totd, dict) else []):
+            slug = (t.get("artist") or {}).get("slug")
+            a = arts.get(slug)
+            if a and taken and (a["crawledAt"] is None or
+                                taken - a["crawledAt"] > dt.timedelta(days=POPULAR_REFRESH_DAYS)):
+                flag(slug, "popular")
+        for r in (snap.get("reviewsShowcase") or {}).get("reviews") or []:
+            slug = ((r.get("track") or {}).get("artist") or {}).get("slug")
+            if newer(slug, parse_time(r.get("reviewedOn"))) and r.get("id") not in arts[slug]["known"]["reviews"]:
+                flag(slug, "review")
+
+    # Episode tracklists: the first time each unknown title was played
+    first_play = {}
+    for p, ep in iter_raw(state.raw / "episodes"):
+        doc = (ep.get("data") or {}).get("documentProps") or {}
+        tl = doc.get("tracklistPrepared") or {}
+        when = parse_time(tl.get("from") or (doc.get("datelinePrepared") or {}).get("publishedDate"))
+        for item in tl.get("items") or []:
+            m = re.search(r"/triplejunearthed/artist/([a-z0-9][a-z0-9-]*)", item.get("unearthedUrl") or "")
+            if not m or m.group(1) not in arts or not when:
+                continue
+            title = history.norm_title(item.get("title"))
+            if title and title not in arts[m.group(1)]["known"]["titles"]:
+                key = (m.group(1), title)
+                if key not in first_play or when < first_play[key]:
+                    first_play[key] = when
+    for (slug, _), when in first_play.items():
+        if newer(slug, when):
+            flag(slug, "played")
+
+    # Reviews artists wrote, seen on their pages: is the reviewed artist's copy older?
+    for slug, a in arts.items():
+        for r in (a["reviewsByUser"] or {}).get("reviews") or []:
+            other = ((r.get("track") or {}).get("artist") or {}).get("slug")
+            if other and other != slug and newer(other, parse_time(r.get("reviewedOn"))) \
+                    and r.get("id") not in arts[other]["known"]["reviews"]:
+                flag(other, "reviewed")
+
+    # Age-based refresh
+    for slug, a in arts.items():
+        if a["crawledAt"] is None:
+            continue
+        idle = (now - a["active"]).days if a["active"] else None
+        every = next((m for n, m in REFRESH_TIERS if idle is not None and idle <= n), REFRESH_DORMANT_DAYS)
+        if (now - a["crawledAt"]).days >= every:
+            flag(slug, "age", triggered=False)
+
+    old = state.recrawl
+    state.recrawl = {slug: {"since": (old.get(slug) or {}).get("since") or now_iso(),
+                            "reasons": sorted(d["reasons"]), "triggered": d["triggered"]}
+                     for slug, d in sorted(due.items())}
+
+    # 404'd artists get another try after a while
+    rechecked = 0
+    for slug, when in list(state.missing.items()):
+        w = parse_time(when)
+        if "/" not in slug and w and (now - w).days >= MISSING_RECHECK_DAYS:
+            state.missing.pop(slug)
+            state.queue.setdefault(slug, {"found": now_iso(), "via": "recheck-404"})
+            rechecked += 1
+    state.save()
+
+    if verbose:
+        counts = {}
+        for d in state.recrawl.values():
+            for r in d["reasons"]:
+                counts[r] = counts.get(r, 0) + 1
+        trig = sum(1 for d in state.recrawl.values() if d["triggered"])
+        print(f"Recrawls due: {len(state.recrawl)} ({trig} triggered, {len(state.recrawl) - trig} age only) "
+              f"from {len(arts)} saved artists; " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+              + (f"; {rechecked} old 404s queued for a recheck" if rechecked else "")
+              + f" [{time.monotonic() - t0:.0f}s]", flush=True)
+    return state.recrawl
+
+
+# --- Artists ----------------------------------------------------------------
+
+def artist_worklist(state, mode):
+    """Yields (slug, kind) in fetch order: triggered recrawls, new artists, age refreshes.
+
+    The new-artist step reads the live queue, so artists discovered during the run are
+    fetched in the same run (before the age refreshes). Each slug is tried once a run."""
+    rec = sorted(state.recrawl.items(), key=lambda kv: kv[1].get("since") or "")
+    triggered = [s for s, d in rec if d.get("triggered")]
+    aged = [s for s, d in rec if not d.get("triggered")]
+    tried = set()
+    if mode != "none":
+        for s in triggered:
+            tried.add(s)
+            yield s, "recrawl"
+    if mode != "only":
+        while True:
+            s = next((s for s in state.queue if s not in tried), None)
+            if s is None:
+                break
+            tried.add(s)
+            yield s, "new"
+    if mode != "none":
+        for s in aged:
+            if s not in tried:
+                tried.add(s)
+                yield s, "recrawl"
+
+
+def cmd_artists(state, fetcher, args):
+    if args.recrawl != "none":
+        plan_recrawls(state)
+    n_new = len(state.queue) if args.recrawl != "only" else 0
+    n_rec = len(state.recrawl) if args.recrawl != "none" else 0
+    print(f"{n_new} new artists queued, {n_rec} recrawls due; artists found during the run "
+          f"are fetched in this run too", flush=True)
+    work = artist_worklist(state, args.recrawl)
+    batch = Batch(args.limit, args.max_hours)
+    saved = refreshed = 0
+    for slug, kind in work:
+        if not batch.more():
+            break
+        path = state.artist_path(slug)
+        if kind == "new" and path.exists():
+            state.queue.pop(slug, None)
+            continue
+        if kind == "recrawl" and slug not in state.recrawl:
+            continue
+        if state.failed.get(slug, {}).get("count", 0) >= MAX_ATTEMPTS_PER_ITEM:
+            continue  # set aside; see `status`
+        url = ARTIST_URL.format(slug=slug)
+        why = ",".join(state.recrawl[slug]["reasons"]) if kind == "recrawl" else "new"
+        label = f"[{batch.done + 1}] {slug} ({why})"
+        old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        try:
+            html = fetcher.get(url)
+            if html is None:
+                state.queue.pop(slug, None)
+                state.recrawl.pop(slug, None)
+                if old:
+                    history.record_gone(state.raw, slug, old)  # keep the record; build skips it
+                else:
+                    state.missing[slug] = now_iso()
+                state.save()
+                batch.ok()
+                print(f"{label}: 404{' (page removed; noted in history)' if old else ''}", flush=True)
+                continue
+            props, meta = extract_artist(html, slug)
+            new = {"crawledAt": now_iso(), "url": url, **meta, "pageProps": clean_page_props(props)}
+            history.record_fetch(state.raw, slug, old, new)  # before overwriting `old`
+            write_json(path, new)
+            state.queue.pop(slug, None)
+            state.recrawl.pop(slug, None)
+            state.failed.pop(slug, None)
+            added = state.enqueue(artist_slugs(props) - {slug}, f"artist:{slug}")
+            state.save()
+            batch.ok()
+            if old:
+                refreshed += 1
+                e = history.load_history(state.raw, slug)["fetches"][-1]
+                note = (f"{len(e.get('droppedTracks') or [])} tracks and {len(e.get('droppedReviews') or [])} "
+                        f"reviews dropped off" + (f", changed {', '.join(e['changed'])}" if e.get("changed") else ""))
+                print(f"{label}: refreshed, {note}; {added} new artists queued", flush=True)
+            else:
+                saved += 1
+                print(f"{label}: saved, {added} new artists queued ({len(state.queue)} left)", flush=True)
+        except PermissionError as e:
+            sys.exit(str(e))
+        except Exception as e:
+            n = state.record_failure(slug, e)
+            state.save()
+            print(f"{label}: FAILED ({n}x) {e!r}", flush=True)
+            if not batch.fail():
+                break
+    state.save()
+    print(f"Done: {saved} new artists saved, {refreshed} refreshed. "
+          f"Queue now {len(state.queue)}, recrawls due {len(state.recrawl)}.")
+
+
+# --- Offline commands -------------------------------------------------------
+
+def cmd_due(state, args):
+    plan_recrawls(state)
+    items = sorted(state.recrawl.items(), key=lambda kv: (not kv[1]["triggered"], kv[1]["since"]))
+    for slug, d in items[:args.show or 0]:
+        print(f"  {slug}: {', '.join(d['reasons'])} (due since {d['since'][:10]})")
+
+
+def cmd_rebuild(state, args):
+    """Recreate the queue from the raw files: every artist they refer to that isn't
+    saved and hasn't 404'd. Keeps 404 and failure records."""
+    saved = state.saved_artists()
+    old = state.queue
+    state.queue = {}
+    sources = [("homepage", "homepage"), ("episodes", "episode"), ("artists", "artist")]
+    for folder, kind in sources:
+        n = 0
+        for p, rec in iter_raw(state.raw / folder):
+            via = f"{kind}:{p.stem}" if kind != "episode" else f"episode:{p.parent.name}/{p.stem}"
+            for slug in artist_slugs(rec) - saved:
+                if slug not in state.missing and slug not in state.queue:
+                    state.queue[slug] = old.get(slug) or {"found": now_iso(), "via": via}
+            n += 1
+        print(f"  scanned {n} {folder} files")
+    state.save()
+    print(f"Queue rebuilt: {len(state.queue)} artists (was {len(old)}).")
+
+
+def cmd_status(state, args):
+    saved = state.saved_artists()
+    episodes = list((state.raw / "episodes").rglob("*.json"))
+    print(f"Artists saved:   {len(saved)}")
+    print(f"Artists queued:  {len(state.queue)}")
+    trig = sum(1 for d in state.recrawl.values() if d.get("triggered"))
+    print(f"Recrawls due:    {len(state.recrawl)} ({trig} triggered) as of the last plan; "
+          f"`py crawl.py due` replans")
+    print(f"History files:   {len(list((state.raw / 'history').glob('*.json')))}")
+    print(f"Episodes saved:  {len(episodes)}")
+    sm = latest(state.raw / "sitemap")
+    if sm:
+        _, todo = pending_episodes(state, args)
+        print(f"Episodes to go:  {len(todo)} (sitemap {sm.name}, --shows {'default' if args.shows == DEFAULT_SHOWS else args.shows})")
+    else:
+        print("Episodes to go:  unknown (no sitemap yet)")
+    for group, below in state.exhausted.items():
+        print(f"Skipped group:   {group} at id {below} and below (no plays found)")
+    print(f"404s recorded:   {len(state.missing)}")
+    stuck = {k: v for k, v in state.failed.items() if v.get("count", 0) >= MAX_ATTEMPTS_PER_ITEM}
+    print(f"Failing:         {len(state.failed)} ({len(stuck)} set aside after {MAX_ATTEMPTS_PER_ITEM} tries)")
+    for k, v in list(stuck.items())[:10]:
+        print(f"  {k}: {v.get('error')}")
+    hours = (len(state.queue) + len(state.recrawl) + (len(todo) if sm else 0)) * (args.delay + 1.5) / 3600
+    print(f"Time for what's left now: about {hours:.0f} hours at {args.delay:.0f}s+ per request")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=["status", "rebuild", "due", "sitemap", "homepage", "episodes", "artists"])
+    ap.add_argument("--raw", default="data/raw", help="raw data folder (default data/raw)")
+    ap.add_argument("--state", default="data/state/crawl.json", help="state file")
+    ap.add_argument("--delay", type=float, default=15.0, help="minimum seconds between requests (min 15)")
+    ap.add_argument("--contact", default="", help="contact URL or email for the User-Agent")
+    ap.add_argument("--limit", type=int, default=None, help="stop after this many requests")
+    ap.add_argument("--max-hours", type=float, default=None, help="stop after this many hours")
+    ap.add_argument("--shows", default=DEFAULT_SHOWS,
+                    help="episodes: sitemap groups to fetch, comma-separated 'program/show' or "
+                         "'program', or 'all' (default: Tops and the genre shows, which have tracklists)")
+    ap.add_argument("--recrawl", choices=["first", "none", "only"], default="first",
+                    help="artists: 'first' (default) plans recrawls and does triggered ones before "
+                         "new artists and age refreshes after; 'none' fetches new artists only; "
+                         "'only' does recrawls only")
+    ap.add_argument("--show", type=int, default=20, help="due: how many due artists to list")
+    args = ap.parse_args()
+
+    state = State(args.raw, args.state)
+    if args.command == "status":
+        return cmd_status(state, args)
+    if args.command == "rebuild":
+        return cmd_rebuild(state, args)
+    if args.command == "due":
+        return cmd_due(state, args)
+
+    fetcher = Fetcher(args.delay, user_agent("crawl", args.contact))
+    commands = {"sitemap": cmd_sitemap, "homepage": cmd_homepage,
+                "episodes": cmd_episodes, "artists": cmd_artists}
+    try:
+        commands[args.command](state, fetcher, args)
+    except KeyboardInterrupt:
+        state.save()
+        print("\nStopped; progress saved. Run the same command again to carry on.")
+    print(f"{fetcher.requests} requests made.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Look and feel: round two</title>
+<!-- Design exploration only (20 Dec 2026). Real artists from the build; the name is a placeholder. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300;12..96,400;12..96,500&family=Syne:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: #e4e2dd; color: #222; }
+  .intro { max-width: 1240px; margin: 0 auto; padding: 1.5rem 1.5rem .5rem; }
+  .intro h1 { font-size: 1.3rem; margin: 0 0 .3rem; }
+  .intro p { margin: 0 0 .4rem; color: #555; max-width: 75ch; }
+  .grid { max-width: 1240px; margin: 0 auto; padding: 1rem 1.5rem 3rem; display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 1.5rem; align-items: start; }
+  .label { font: 600 13px/1.3 system-ui, sans-serif; color: #444; margin: 0 0 .5rem; }
+  .label span { font-weight: 400; color: #777; }
+  .frame { overflow: hidden; position: relative; box-shadow: 0 10px 30px rgba(0,0,0,.08); }
+  .mark { display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: .9rem 1.1rem; padding: 1rem 1.2rem 0; }
+  .legend div { display: grid; justify-items: center; gap: .2rem; font-size: .68rem; }
+
+  /* ---------- D. Riso print ----------
+     Two-ink print feel: paper, hairlines, overprinted colour that multiplies where it overlaps.
+     Hierarchy from size and shade of ink, not weight. */
+  .d { --paper: #f6f2ea; --ink: #1d1b2b; --ink2: #5d5a6e; --ink3: #9a96a8; --line: #d8d2c6;
+       --pink: #ff4fa3; --blue: #3a5bff; --yellow: #ffd23f; --orange: #ff7a3d; --teal: #19b7b0;
+       background: var(--paper); color: var(--ink); font-family: "Bricolage Grotesque", system-ui, sans-serif;
+       font-weight: 300; border-radius: 2px 28px 2px 2px; padding-bottom: 1.2rem; }
+  .d .deco { position: absolute; right: -70px; top: 28px; width: 170px; height: 170px; border-radius: 50%;
+             background: var(--pink); mix-blend-mode: multiply; opacity: .85; }
+  .d .deco2 { position: absolute; right: 18px; top: 118px; width: 80px; height: 80px; background: var(--yellow);
+              mix-blend-mode: multiply; clip-path: polygon(0 0, 100% 30%, 70% 100%); }
+  .d header { position: relative; display: flex; justify-content: space-between; align-items: center;
+              padding: 1rem 1.2rem; border-bottom: 1px solid var(--ink); }
+  .d .brand { font-size: 1.15rem; font-weight: 500; letter-spacing: -.02em; }
+  .d .brand i { font-style: normal; color: var(--ink3); font-weight: 300; }
+  .d .search { position: relative; border: 1px solid var(--ink); padding: .3rem .6rem; font-size: .78rem; color: var(--ink3);
+               width: 44%; background: var(--paper); }
+  .d h2 { position: relative; font-weight: 300; font-size: 3rem; line-height: .95; letter-spacing: -.045em; margin: 1.3rem 1.2rem .4rem; }
+  .d h2 span { color: var(--ink3); }
+  .d .sub { position: relative; margin: 0 1.2rem 1.1rem; font-size: .82rem; color: var(--ink2); }
+  .d .row { position: relative; display: grid; grid-template-columns: 64px 1fr auto; gap: 1rem; align-items: start;
+            margin: 0 1.2rem; padding: .9rem 0; border-top: 1px solid var(--line); }
+  .d .name { font-size: 1.3rem; line-height: 1.1; letter-spacing: -.025em; font-weight: 400; }
+  .d .fresh { display: inline-block; font-size: .7rem; font-weight: 400; color: var(--ink); background: var(--yellow);
+              padding: .05rem .35rem; margin-left: .35rem; vertical-align: 4px; transform: rotate(-3deg); }
+  .d .meta { font-size: .8rem; color: var(--ink3); }
+  .d .tags { font-size: .8rem; color: var(--ink2); margin-top: .25rem; }
+  .d .tags b { font-weight: 400; color: var(--ink); }
+  .d .stats { text-align: right; font-size: .76rem; color: var(--ink3); line-height: 1.5; white-space: nowrap; }
+  .d .stats b { font-weight: 400; color: var(--ink); }
+  .d .buzz { display: inline-block; height: 4px; background: var(--pink); vertical-align: middle; margin-left: .3rem; }
+  .d .why { grid-column: 2 / -1; font-size: .8rem; color: var(--ink2); padding-left: .7rem; border-left: 1px solid var(--blue); }
+  .d .why b { font-weight: 400; color: var(--blue); }
+
+  /* ---------- E. Cut paper ----------
+     Asymmetric cut corners and offset blocks; shades of one ink plus a bright four-colour set. */
+  .e { --bg: #f3f3f0; --ink: #16151d; --ink2: #55545e; --ink3: #93929b; --line: #dcdcd6; --card: #ffffff;
+       --coral: #ff6a4d; --violet: #7a5cff; --lemon: #e9e04a; --sky: #46c1ff; --rose: #ff8fc7;
+       background: var(--bg); color: var(--ink); font-family: "DM Sans", system-ui, sans-serif; padding-bottom: 1.2rem;
+       clip-path: polygon(0 0, calc(100% - 44px) 0, 100% 44px, 100% 100%, 0 100%); }
+  .e .deco { position: absolute; right: 0; top: 0; width: 44px; height: 44px; background: var(--violet);
+             clip-path: polygon(0 0, 100% 100%, 0 100%); }
+  .e header { display: flex; justify-content: space-between; align-items: center; padding: 1rem 3.4rem 1rem 1.2rem; }
+  .e .brand { font: 500 1.1rem/1 Syne, sans-serif; letter-spacing: -.01em; }
+  .e .brand::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: .4rem; vertical-align: -1px;
+                      background: var(--coral); clip-path: polygon(0 0, 100% 0, 100% 40%, 40% 100%, 0 100%); }
+  .e .search { border-bottom: 1px solid var(--ink); padding: .2rem 0; font-size: .78rem; color: var(--ink3); width: 44%; }
+  .e .head { position: relative; margin: .6rem 1.2rem 1rem; padding: 1rem 1.1rem 1.1rem; background: var(--lemon);
+             clip-path: polygon(0 0, 100% 0, 100% 70%, 88% 100%, 0 100%); }
+  .e h2 { font: 400 2.3rem/1 Syne, sans-serif; letter-spacing: -.03em; margin: 0 0 .3rem; }
+  .e h2 span { color: rgba(22,21,29,.45); }
+  .e .sub { margin: 0; font-size: .8rem; color: rgba(22,21,29,.7); }
+  .e .card { position: relative; display: grid; grid-template-columns: 60px 1fr; gap: .9rem; margin: .55rem 1.2rem 0;
+             padding: .85rem .95rem; background: var(--card); border: 1px solid var(--line);
+             clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); }
+  .e .card:nth-of-type(even) { margin-left: 2rem; margin-right: .6rem; }
+  .e .name { font: 500 1.12rem/1.15 Syne, sans-serif; letter-spacing: -.015em; }
+  .e .fresh { font: 500 .66rem/1 "DM Sans", sans-serif; color: var(--coral); margin-left: .4rem; letter-spacing: .06em;
+              text-transform: uppercase; vertical-align: 2px; }
+  .e .meta { font-size: .78rem; color: var(--ink3); }
+  .e .tags { margin-top: .3rem; font-size: .78rem; color: var(--ink2); }
+  .e .tags span { display: inline-block; border: 1px solid var(--line); padding: 0 .4rem; margin: 0 .25rem .25rem 0; }
+  .e .stats { font-size: .76rem; color: var(--ink3); margin-top: .15rem; }
+  .e .stats b { font-weight: 500; color: var(--ink); }
+  .e .why { grid-column: 1 / -1; font-size: .78rem; color: var(--ink2); border-top: 1px dashed var(--line); padding-top: .45rem; }
+  .e .why b { font-weight: 500; color: var(--violet); }
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>Look and feel: round two</h1>
+  <p>Both take A's young, printed feel and thin it out: hairlines instead of heavy borders, light type at big sizes,
+     and hierarchy from shades of ink rather than bold. No green, no condensed bold capitals, no rounded pills.</p>
+  <p>The square beside each artist is generated from their genres: each genre is a shape in a colour, laid out
+     off-centre by the artist's name, so every artist gets a mark of their own and artists in the same genres look related.</p>
+</div>
+<div class="grid">
+  <section>
+    <p class="label">D. Riso print <span>overprinted inks, hairlines, light type</span></p>
+    <div class="frame d" id="d">
+      <div class="deco"></div><div class="deco2"></div>
+      <header><div class="brand">topsoil <i>/ local</i></div><div class="search">Artist, region or style</div></header>
+      <h2>Hyperpop<br><span>in</span> Brisbane</h2>
+      <p class="sub">24 artists, freshest first</p>
+      <div class="rows"></div>
+      <div class="legend"></div>
+    </div>
+  </section>
+  <section>
+    <p class="label">E. Cut paper <span>asymmetric cut corners, offset blocks, bright flat colour</span></p>
+    <div class="frame e" id="e">
+      <div class="deco"></div>
+      <header><div class="brand">topsoil</div><div class="search">Artist, region or style</div></header>
+      <div class="head"><h2>Hyperpop <span>in</span> Brisbane</h2><p class="sub">24 artists, freshest first</p></div>
+      <div class="rows"></div>
+      <div class="legend"></div>
+    </div>
+  </section>
+</div>
+<script>
+// Invented artists, as in tests/fixtures.py.
+const ARTISTS = [
+  { slug: "moss-arcade", name: "Moss Arcade", genres: ["Pop", "Dance", "Electronic"], tags: ["hyperpop", "glitchcore"],
+    up: "3 wk ago", r30: 6, total: 11, plays: 2 },
+  { slug: "tidal-hum", name: "Tidal Hum", genres: ["Electronic", "Indie", "Dance"], tags: ["bedroom pop", "hyperpop", "ambient"],
+    up: "6 wk ago", r30: 9, total: 15, plays: 28, why: ["both sound like", "Velvet Kites, Paper Lanterns"] },
+  { slug: "ember-lane", name: "Ember Lane", genres: ["Rock", "Indie", "Pop"], tags: ["dream pop", "shoegaze"],
+    up: "2 wk ago", r30: 14, total: 24, plays: 7, why: ["tagged", "hyperpop"] },
+];
+// Each genre: a shape and a colour slot. Colours come from the variant's palette.
+const GENRE = {
+  Indie: ["quarter", 0], Pop: ["circle", 1], Rock: ["triangle", 2], Electronic: ["bars", 3], Dance: ["half", 4],
+  Punk: ["triangle", 0], "Hip Hop": ["square", 2], "R&B": ["half", 1], Folk: ["arc", 3], Experimental: ["diamond", 4],
+};
+const PALETTES = {
+  d: ["#3a5bff", "#ff4fa3", "#ff7a3d", "#19b7b0", "#ffd23f"],
+  e: ["#7a5cff", "#ff8fc7", "#ff6a4d", "#46c1ff", "#e9e04a"],
+};
+function hash(s) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; }
+function rng(seed) { let x = seed || 1; return () => ((x = Math.imul(x ^ (x >>> 15), 2246822507) >>> 0, x ^= x >>> 13, x >>> 0) % 1000) / 1000; }
+function shape(kind, x, y, s, rot, fill) {
+  const t = `transform="rotate(${rot} ${x + s / 2} ${y + s / 2})" fill="${fill}" style="mix-blend-mode:multiply"`;
+  switch (kind) {
+    case "circle": return `<circle cx="${x + s / 2}" cy="${y + s / 2}" r="${s / 2}" ${t}/>`;
+    case "half": return `<path d="M${x} ${y + s / 2} a${s / 2} ${s / 2} 0 0 1 ${s} 0 z" ${t}/>`;
+    case "quarter": return `<path d="M${x} ${y} h${s} a${s} ${s} 0 0 1 -${s} ${s} z" ${t}/>`;
+    case "triangle": return `<path d="M${x} ${y + s} L${x + s * .55} ${y} L${x + s} ${y + s} z" ${t}/>`;
+    case "square": return `<rect x="${x}" y="${y}" width="${s * .8}" height="${s * .8}" ${t}/>`;
+    case "diamond": return `<path d="M${x + s / 2} ${y} L${x + s} ${y + s / 2} L${x + s / 2} ${y + s} L${x} ${y + s / 2} z" ${t}/>`;
+    case "arc": return `<path d="M${x} ${y + s} a${s} ${s} 0 0 1 ${s} -${s} v${s * .28} a${s * .72} ${s * .72} 0 0 0 -${s * .72} ${s * .72} z" ${t}/>`;
+    case "bars": return `<g ${t}>${[0, 1, 2].map(i => `<rect x="${x + i * s * .36}" y="${y}" width="${s * .2}" height="${s}"/>`).join("")}</g>`;
+  }
+}
+function mark(slug, genres, palette, size, bg) {
+  const r = rng(hash(slug));
+  const parts = genres.map((g, i) => {
+    const [kind, c] = GENRE[g] || ["circle", i];
+    const s = 46 + r() * 26, x = 4 + r() * (96 - s), y = 4 + r() * (96 - s), rot = [0, 90, 180, 270][Math.floor(r() * 4)];
+    return shape(kind, x, y, s, rot, palette[c]);
+  }).join("");
+  return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="${genres.join(", ")}">
+    <rect width="100" height="100" fill="${bg}"/>${parts}</svg>`;
+}
+const legend = (v, bg) => Object.keys(GENRE).slice(0, 8).map(g =>
+  `<div>${mark("legend-" + g, [g], PALETTES[v], 34, bg)}<span>${g}</span></div>`).join("");
+
+document.querySelector("#d .rows").innerHTML = ARTISTS.map(a => `
+  <div class="row">${mark(a.slug, a.genres, PALETTES.d, 64, "#efe8db")}
+    <div><div class="name">${a.name}<span class="fresh">fresh</span></div>
+      <div class="meta">Brisbane, QLD · ${a.genres.join(" / ")}</div>
+      <div class="tags"><b>${a.tags[0]}</b>${a.tags.slice(1).map(t => ", " + t).join("")}</div></div>
+    <div class="stats">uploaded <b>${a.up}</b><br><b>${a.r30}</b> reviews this month<span class="buzz" style="width:${a.r30 * 3}px"></span><br>${a.plays} play${a.plays === 1 ? "" : "s"}</div>
+    ${a.why ? `<div class="why">${a.why[0]} <b>${a.why[1]}</b></div>` : ""}
+  </div>`).join("");
+document.querySelector("#d .legend").innerHTML = legend("d", "#efe8db");
+
+document.querySelector("#e .rows").innerHTML = ARTISTS.map(a => `
+  <div class="card">${mark(a.slug, a.genres, PALETTES.e, 60, "#f3f3f0")}
+    <div><div class="name">${a.name}<span class="fresh">fresh</span></div>
+      <div class="meta">Brisbane, QLD · ${a.genres.join(" / ")}</div>
+      <div class="tags">${a.tags.map(t => `<span>${t}</span>`).join("")}</div>
+      <div class="stats">uploaded <b>${a.up}</b> · <b>${a.r30}</b> reviews this month · ${a.plays} play${a.plays === 1 ? "" : "s"}</div></div>
+    ${a.why ? `<div class="why">${a.why[0]} <b>${a.why[1]}</b></div>` : ""}
+  </div>`).join("");
+document.querySelector("#e .legend").innerHTML = legend("e", "#ffffff");
+</script>
+</body>
+</html>
