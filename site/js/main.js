@@ -4,6 +4,7 @@ import { loadCore, loadHome, site } from "./data.js";
 import { renderArtist } from "./artist.js";
 import { renderExplore } from "./explore.js";
 import { renderHome } from "./home.js";
+import { PORTFOLIO, renderTerms } from "./terms.js";
 import { html, setHTML } from "./html.js";
 import { decodeSlug, showError, startRouter, view } from "./router.js";
 import { startSearch } from "./search.js";
@@ -22,6 +23,7 @@ async function showPage({ parts, q, saved, current }) {
   }
   if (artist) await renderArtist(decodeSlug(parts[1]), current);
   else if (parts[0] === "explore") renderExplore(q, saved);
+  else if (parts[0] === "terms") renderTerms();
   else renderHome();
 }
 
@@ -29,11 +31,11 @@ async function showPage({ parts, q, saved, current }) {
   try { await loadHome(); } catch (e) { return showError(e); }
   const { counts, airplayFrom, builtAt } = site.home;
   startSearch();
-  document.getElementById("foot").textContent =
-    `Topsoil is an independent project, not affiliated with the ABC or triple j. ` +
-    `${counts.artists.toLocaleString()} artists from public triple j Unearthed pages, airplay from ` +
-    `${counts.episodes.toLocaleString()} episodes since ${airplayFrom}, updated ${builtAt.slice(0, 10)}. ` +
-    `Listen, see artwork and read reviews on Unearthed.`;
+  setHTML(document.getElementById("foot"), html`<p>Topsoil is an independent project, not affiliated with the ABC or
+    triple j. ${counts.artists.toLocaleString()} artists from public triple j Unearthed pages, airplay from
+    ${counts.episodes.toLocaleString()} episodes since ${airplayFrom}, updated ${builtAt.slice(0, 10)}.
+    Listen, see artwork and read reviews on Unearthed.</p>
+    <p class="links"><a href="/terms">Terms and privacy</a><a href="${PORTFOLIO}">Made by Jareth</a></p>`);
   startRouter(showPage);
   loadCore().catch(() => {});  // in the background, so explore views open without a wait
 })();

@@ -551,6 +551,13 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
   artists…" line (or nothing, before home.json). Now the heading block with a loading
   message and five empty pulsing tiles shows until home.json loads (static, in
   index.html) and while core.json loads (main.js). No h1, so it never takes focus.
+- **Terms and credit (21 Dec):** a `/terms` page (`site/js/terms.js`) with terms of
+  use and privacy in plain language: not affiliated with the ABC, where the data comes
+  from and that it can be wrong, artists' work stays on Unearthed, corrections and
+  removal by email to hello@dirtpile.au, no cookies/analytics/tracking (only the
+  artist trail in sessionStorage, plus the host's server logs), no warranty with the
+  Australian Consumer Law carve-out. The footer links to it and to the maker's portfolio
+  ("Made by Jareth", https://jareth.vanbone.com). Not legal advice; reviewed by the user.
 - **Home intro wording (21 Dec):** "then explore artists like them", not "follow related
   artists", which read like a follow feature.
 - Still to decide: hosting.

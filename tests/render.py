@@ -78,6 +78,7 @@ SCREENS = {
     "artist": ("/artist/moss-arcade", "document.querySelector('#view h1') && "
                                       "document.querySelector('#view h1').textContent.includes('Moss Arcade')", None),
     "artist-long": ("/artist/the-extraordinarily-long-named-collective", "document.querySelector('#view h1')", None),
+    "terms": ("/terms", "document.querySelector('#view h1') && document.querySelector('#foot .links')", None),
     "artist-stub": ("/artist/unsaved-act", "document.querySelector('#view .empty') && "
                                            "document.querySelector('#view .empty').textContent.includes('Unsaved Act')",
                     None),
