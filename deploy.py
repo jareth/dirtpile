@@ -22,14 +22,16 @@ What dist/ holds:
   artist/<slug>.html   index.html again for each artist, with that artist's title,
                        description, URL and preview image (.htaccess serves it for
                        /artist/<slug>; the page itself is the same)
-  cards/<slug>.<hash>.png  each artist's preview image, drawn by cards.py (a headless
-                       browser) and kept in data/cards/ so only changed ones are redrawn
+  pages/<kind>/<slug>.html  the same for each state, region and style (groups.py), which
+                       .htaccess serves for /explore?place=... or ?style=... alone
+  cards/<name>.<hash>.png  the preview images, drawn by cards.py (a headless browser)
+                       and kept in data/cards/ so only changed ones are redrawn
   data/build/home.json and data/build/<version>/   the latest build (py build.py)
 
 Upload order, so a visitor never sees a half-published site: the new data folder
 (uploaded under a temporary name, then renamed), the hashed files, the preview images
-the host doesn't have yet, the artist pages (one archive, unpacked beside the live
-folder), home.json, then index.html and the artist folder swapped in. Images no artist
+the host doesn't have yet, the artist and group pages (an archive each, unpacked beside
+the live folders), home.json, then index.html and the page folders swapped in. Images no
 page uses any more are deleted after the swap. Afterwards the host keeps the newest two data folders (as build.py does
 locally) and drops hashed files (fonts included) more than a week old.
 """
@@ -48,6 +50,7 @@ from pathlib import Path
 
 import cards
 import common
+import groups
 from common import Abort
 
 ROOT = common.ROOT
@@ -61,6 +64,7 @@ DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
 SITE_URL = "https://topsoil.vanbone.com"  # for the artist pages' og:url and canonical link
 SLUG_RE = re.compile(r"[a-z0-9-]+")  # artist pages only for plain slugs (a few start with "-")
 KEEP_VERSIONS = 2
+PAGE_FOLDERS = ("artist", "pages")  # page copies for link previews, uploaded as archives
 
 # What the published data may contain (build.py, write_site). Anything else stops the
 # deploy: reviewers' names and review text must never reach the public site. Kept apart
@@ -299,6 +303,33 @@ def write_artist_pages(page, version, card_names):
     return n
 
 
+def write_group_pages(page, found, now, card_names):
+    """dist/pages/<kind>/<slug>.html for every group (groups.py), each with its card."""
+    for g in found:
+        name = groups.name(g)
+        out = DIST / "pages" / g["kind"] / f"{g['slug']}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        title = groups.page_title(g)
+        text = share_page(page, title, groups.describe(g, now), groups.explore_url(g["kind"], g["value"], SITE_URL),
+                          f"{SITE_URL}/cards/{card_names[name]}", f"{title.removesuffix(' · Topsoil')} on Topsoil")
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    return len(found)
+
+
+SPECIAL_MARK = "  # Group pages with other characters (deploy.py)\n"
+
+
+def write_htaccess(found):
+    """hosting/.htaccess, with a rule for each group the word rules don't find."""
+    text = (HOSTING / ".htaccess").read_text(encoding="utf-8")
+    if text.count(SPECIAL_MARK) != 1:
+        raise Abort(f"hosting/.htaccess should have the line {SPECIAL_MARK.strip()!r} once (deploy.py)")
+    rules = "".join(line + "\n" for line in groups.special_rules(found))
+    with open(DIST / ".htaccess", "w", encoding="utf-8", newline="\n") as f:
+        f.write(text.replace(SPECIAL_MARK, SPECIAL_MARK + rules))
+
+
 def assemble():
     """Build dist/ and return (version, hashed file names)."""
     version = json.loads((BUILD / "home.json").read_text(encoding="utf-8"))["version"]
@@ -331,23 +362,29 @@ def assemble():
     names["js"], page = copy_modules(page)
     with open(DIST / "index.html", "w", encoding="utf-8", newline="\n") as f:
         f.write(page)
-    names["cards"] = cards.draw(BUILD, version, SLUG_RE.fullmatch, cache=CARD_CACHE, site=SITE)
+    now, found = groups.from_build(BUILD, version)
+    names["cards"] = cards.draw(BUILD, version, SLUG_RE.fullmatch, cache=CARD_CACHE, site=SITE,
+                                groups={groups.name(g): groups.card_inputs(g, now) for g in found})
     (DIST / "cards").mkdir()
     for card in names["cards"].values():
         shutil.copy2(Path(CARD_CACHE) / card, DIST / "cards" / card)
     names["artist pages"] = write_artist_pages(page, version, names["cards"])
+    names["group pages"] = write_group_pages(page, found, now, names["cards"])
     if not (SITE / "share.png").is_file():
         raise Abort("site/share.png is missing: run py tools/share_card.py")
     shutil.copy2(SITE / "share.png", DIST)
     for path in HOSTING.iterdir():
-        shutil.copy2(path, DIST)
+        if path.name != ".htaccess":
+            shutil.copy2(path, DIST)
+    write_htaccess(found)
     shutil.copy2(BUILD / "home.json", DIST / "data" / "build")
     shutil.copytree(BUILD / version, DIST / "data" / "build" / version)
 
     all_files = [p for p in DIST.rglob("*") if p.is_file()]
     files, size = len(all_files), sum(p.stat().st_size for p in all_files)
     print(f"dist/: {files} files, {size / 1024 / 1024:.1f} MB (data version {version}; "
-          f"{names['js']}/, {names['style.css']}, {names['artist pages']} artist pages)")
+          f"{names['js']}/, {names['style.css']}, {names['artist pages']} artist pages, "
+          f"{names['group pages']} place and style pages)")
     return version, names
 
 
@@ -446,17 +483,19 @@ def upload(host, remote, version, names):
             run([scp, "-q", str(archive), f"{host}:{remote}/cards.tar.part"])
             run([ssh, host, f"tar -xf {remote}/cards.tar.part -C {remote}/cards && rm {remote}/cards.tar.part && "
                             f"chmod -R u=rwX,go=rX {remote}/cards"])
-    # Artist pages: one archive (thousands of files one by one over scp is slow), unpacked
-    # into artist.part beside the live folder, swapped in with index.html below.
-    with tempfile.TemporaryDirectory() as tmp:
-        archive = Path(tmp) / "artist.tar"
-        with tarfile.open(archive, "w") as tar:
-            for path in sorted((DIST / "artist").iterdir(), key=str):
-                tar.add(path, arcname=path.name)
-        run([scp, "-q", str(archive), f"{host}:{remote}/artist.tar.part"])
-    run([ssh, host, f"rm -rf {remote}/artist.part && mkdir {remote}/artist.part && "
-                    f"tar -xf {remote}/artist.tar.part -C {remote}/artist.part && rm {remote}/artist.tar.part && "
-                    f"chmod -R u=rwX,go=rX {remote}/artist.part"])
+    # Artist and group pages: an archive each (thousands of files one by one over scp is
+    # slow), unpacked into <folder>.part beside the live folder, swapped in with
+    # index.html below.
+    for folder in PAGE_FOLDERS:
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / f"{folder}.tar"
+            with tarfile.open(archive, "w") as tar:
+                for path in sorted((DIST / folder).iterdir(), key=str):
+                    tar.add(path, arcname=path.name)
+            run([scp, "-q", str(archive), f"{host}:{remote}/{folder}.tar.part"])
+        run([ssh, host, f"rm -rf {remote}/{folder}.part && mkdir {remote}/{folder}.part && "
+                        f"tar -xf {remote}/{folder}.tar.part -C {remote}/{folder}.part && "
+                        f"rm {remote}/{folder}.tar.part && chmod -R u=rwX,go=rX {remote}/{folder}.part"])
     # home.json, then index.html: each copied beside the old one, then swapped in.
     run([scp, "-q", str(DIST / "data" / "build" / "home.json"), f"{host}:{data}/home.json.part"])
     run([scp, "-q", str(DIST / "index.html"), f"{host}:{remote}/index.html.part"])
@@ -466,11 +505,11 @@ def upload(host, remote, version, names):
         f"chmod -R u=rwX,go=rX {remote}/data {remote}/index.html.part {data}/home.json.part",
         f"mv {data}/home.json.part {data}/home.json",
         f"mv {remote}/index.html.part {remote}/index.html",
-        # The old artist folder out, the new one in: between the two moves an artist URL
-        # gets index.html (the generic preview), never an error.
-        f"rm -rf {remote}/artist.old && (test ! -d {remote}/artist || mv {remote}/artist {remote}/artist.old) && "
-        f"mv {remote}/artist.part {remote}/artist && rm -rf {remote}/artist.old",
-        # Preview images no artist page uses now ("--": some slugs start with "-").
+        # The old page folders out, the new ones in: between the two moves an artist or
+        # explore URL gets index.html (the generic preview), never an error.
+        *(f"rm -rf {remote}/{d}.old && (test ! -d {remote}/{d} || mv {remote}/{d} {remote}/{d}.old) && "
+          f"mv {remote}/{d}.part {remote}/{d} && rm -rf {remote}/{d}.old" for d in PAGE_FOLDERS),
+        # Preview images no page uses now ("--": some slugs start with "-").
         f"(cd {remote}/cards && ls | grep -vxF -f ../cards.txt.part | xargs -r rm -f --)",
         f"rm {remote}/cards.txt.part",
         # Newest two data folders stay (a page open during a deploy keeps working).

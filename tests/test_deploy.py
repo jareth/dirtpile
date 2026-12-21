@@ -57,8 +57,9 @@ class DeployCase(unittest.TestCase):
         self.version = json.loads((w / "build" / "home.json").read_text(encoding="utf-8"))["version"]
 
     @staticmethod
-    def fake_draw(build, version, slugs_ok, cache, site):
+    def fake_draw(build, version, slugs_ok, cache, site, groups):
         names = {slug: name for slug, (name, _) in deploy.cards.plan(build, version, slugs_ok, site).items()}
+        names |= {name: deploy.cards.card_name(inputs, "design", name) for name, inputs in groups.items()}
         Path(cache).mkdir(parents=True, exist_ok=True)
         for name in names.values():
             (Path(cache) / name).write_bytes(b"png")
@@ -169,12 +170,43 @@ class AssembleTest(DeployCase):
             '<meta property="og:image" content="https://e.test/cards/q.png">'
             '<meta property="og:image:alt" content="&quot;Q&quot; on Topsoil">')
 
+    def test_places_and_styles_get_pages_with_their_own_preview(self):
+        _, names = self.assemble()
+        dist = self.w / "dist"
+        page = (dist / "pages" / "place" / "Brisbane.html").read_text(encoding="utf-8")
+        self.assertIn("<title>Brisbane · Topsoil</title>", page)
+        self.assertIn(f'<meta property="og:url" content="{deploy.SITE_URL}/explore?place=Brisbane">', page)
+        card = names["cards"]["place_Brisbane"]
+        self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/cards/{card}">', page)
+        self.assertIn('<meta property="og:image:alt" content="Brisbane on Topsoil">', page)
+        self.assertRegex(page, r'<meta name="description" content="\d+ artists from Brisbane, QLD on triple j')
+        self.assertTrue((dist / "cards" / card).is_file())
+        self.assertTrue((dist / "pages" / "place" / "QLD.html").is_file())
+        state = (dist / "pages" / "place" / "QLD.html").read_text(encoding="utf-8")
+        self.assertIn("<title>Queensland · Topsoil</title>", state)
+        self.assertEqual(names["group pages"], len(list((dist / "pages").rglob("*.html"))))
+        # The site's own page and an artist's keep theirs.
+        self.assertIn(f"{deploy.SITE_URL}/share.png", (dist / "index.html").read_text(encoding="utf-8"))
+
+    def test_htaccess_gets_rules_for_the_odd_names(self):
+        with mock.patch.object(deploy.groups, "special_rules", return_value=["  # rule one", "  # rule two"]):
+            self.assemble()
+        ht = (self.w / "dist" / ".htaccess").read_text(encoding="utf-8")
+        self.assertIn(deploy.SPECIAL_MARK + "  # rule one\n  # rule two\n", ht)
+        self.assertEqual(ht.replace("  # rule one\n  # rule two\n", ""),
+                         (self.w / "hosting" / ".htaccess").read_text(encoding="utf-8"))
+        (self.w / "hosting" / ".htaccess").write_text("RewriteEngine On\n", encoding="utf-8")
+        with self.assertRaises(Abort):
+            self.assemble()
+
     def test_cards_are_drawn_for_plain_slugs_from_this_build(self):
         version, _ = self.assemble()
         args, kw = self.draw.call_args
         self.assertEqual(args[:2], (self.w / "build", version))
         self.assertTrue(args[2]("-fig") and not args[2]("../x"))  # deploy.SLUG_RE
         self.assertEqual((kw["cache"], kw["site"]), (self.w / "cards", self.w / "site"))
+        self.assertIn("place_Brisbane", kw["groups"])
+        self.assertEqual(kw["groups"]["place_Brisbane"]["kind"], "group")
 
     def test_index_without_a_preview_tag_stops(self):
         page = self.w / "site" / "index.html"
@@ -464,6 +496,14 @@ class UploadTest(DeployCase):
         self.assertLess(data_mv, hashed)
         self.assertLess(hashed, swap)
         self.assertLess(modules, swap)
+        group_pages = idx(r"scp -q .*pages\.tar user@host:public_html/site/pages\.tar\.part$")
+        self.assertIn("tar -xf public_html/site/pages.tar.part -C public_html/site/pages.part", flat[group_pages + 1])
+        self.assertLess(new_cards, group_pages)
+        self.assertLess(group_pages, swap)
+        self.assertLess(steps.index("mv public_html/site/index.html.part public_html/site/index.html"),
+                        steps.index("mv public_html/site/pages.part public_html/site/pages"))
+        self.assertLess(flat[swap].index("mv public_html/site/pages.part public_html/site/pages"),
+                        flat[swap].index(prune))
         self.assertIn(f"head -n -{deploy.KEEP_VERSIONS}", flat[swap])
         self.assertIn("-path 'public_html/site/fonts/*.woff2'", flat[swap])  # old hashed fonts go too
         if names.get("fonts/syne-latin.woff2"):
@@ -512,9 +552,11 @@ class UploadTest(DeployCase):
                 mock.patch.object(deploy.tarfile, "open", wraps=deploy.tarfile.open) as tar_open:
             sent = []
             real_add = deploy.tarfile.TarFile.add
-            with mock.patch.object(deploy.tarfile.TarFile, "add",
-                                   lambda self, path, arcname=None, **k: (sent.append((Path(self.name).name, arcname)),
-                                                                          real_add(self, path, arcname=arcname, **k))):
+
+            def spy(self, path, arcname=None, *a, **k):
+                sent.append((Path(self.name).name, arcname))
+                return real_add(self, path, arcname, *a, **k)
+            with mock.patch.object(deploy.tarfile.TarFile, "add", spy):
                 deploy.upload("user@host", "public_html/site", self.version, names)
         self.assertTrue(tar_open.called)
         self.assertEqual(sorted(a for t, a in sent if t == "cards.tar"), sorted(names["cards"].values())[-2:])

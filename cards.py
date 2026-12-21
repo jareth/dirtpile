@@ -1,11 +1,13 @@
-"""Link-preview images for the artist pages: one 1200x630 PNG per artist, drawn by a
-headless Edge or Chrome from site/cards/card.html (readme, Design: share cards).
+"""Link-preview images: one 1200x630 PNG per artist page, and one per place or style
+(groups.py), drawn by a headless Edge or Chrome from site/cards/card.html (readme,
+Design: share cards).
 
 deploy.py calls draw(). Images are kept in data/cards/ between deploys, each named
-<slug>.<hash>.png, the hash covering what the card shows and the files that draw it, so
-only new or changed artists are drawn again (all of them after a design change: about
-about 30 minutes for 8,000), and the name changes whenever the image does (the host caches them
-for a year). Images no artist uses any more are deleted.
+<name>.<hash>.png (an artist's slug, or <kind>_<slug> for a group: "_" is never in a
+slug), the hash covering what the card shows and the files that draw it, so only new or
+changed cards are drawn again (all of them after a design change: about 30 minutes for
+8,000), and the name changes whenever the image does (the host caches them for a year).
+Images nothing uses any more are deleted.
 """
 import base64
 import hashlib
@@ -49,9 +51,10 @@ def card_inputs(artist, detail):
             "soundsLike": (detail.get("soundsLike") or [])[:SOUNDS]}
 
 
-def card_name(inputs, design):
+def card_name(inputs, design, name=None):
+    """<name>.<hash>.png; name defaults to the artist's slug."""
     key = hashlib.sha256((design + json.dumps(inputs, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()
-    return f"{inputs['slug']}.{key[:10]}.png"
+    return f"{name or inputs['slug']}.{key[:10]}.png"
 
 
 def plan(build, version, slugs_ok, site=SITE):
@@ -78,10 +81,14 @@ def save(path, data):
     os.replace(tmp, path)
 
 
-def draw(build, version, slugs_ok, cache=CACHE, site=SITE, log=print, workers=None):
-    """Make sure cache/ holds every artist's card, drawing those missing; delete the
-    rest. Returns {slug: file name in cache/}. A run that stops keeps what it drew."""
+def draw(build, version, slugs_ok, cache=CACHE, site=SITE, log=print, workers=None, groups=None):
+    """Make sure cache/ holds every artist's card, and every group's (groups: {name:
+    card inputs}), drawing those missing; delete the rest. Returns {slug or group name:
+    file name in cache/}. A run that stops keeps what it drew."""
     planned = plan(build, version, slugs_ok, site)
+    if groups:
+        design = design_hash(site)
+        planned.update({name: (card_name(inputs, design, name), inputs) for name, inputs in groups.items()})
     names = {slug: name for slug, (name, _) in planned.items()}
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
@@ -166,22 +173,29 @@ def draw_some(base, todo, cache, progress, errors, loading):
 
 
 def main():
-    """py cards.py <slug> ...: draw those artists' cards from the latest build into
-    data/cards/preview/<slug>.png, to look at."""
+    """py cards.py <slug> | place:<place> | style:<style> ...: draw those cards from the
+    latest build into data/cards/preview/, to look at (place:Brisbane, place:VIC,
+    "style:hip hop")."""
     import sys
-    slugs = sys.argv[1:]
-    if not slugs:
-        sys.exit(__doc__ + "\nTo look at some cards: py cards.py <slug> ... (written to data/cards/preview/)")
+
+    import groups
+    wanted = sys.argv[1:]
+    if not wanted:
+        sys.exit(main.__doc__)
     build = common.ROOT / "data" / "build"
     try:
         version = json.loads((build / "home.json").read_text(encoding="utf-8"))["version"]
-        planned = plan(build, version, lambda s: s in slugs)
-        if unknown := [s for s in slugs if s not in planned]:
-            raise Abort(f"Not in the build: {', '.join(unknown)}")
+        planned = {s: inputs for s, (_, inputs) in plan(build, version, lambda s: s in wanted).items()}
+        if any(":" in w for w in wanted):
+            now, found = groups.from_build(build, version)
+            planned |= {f"{g['kind']}:{g['value']}": groups.card_inputs(g, now) for g in found}
+        if unknown := [w for w in wanted if w not in planned]:
+            raise Abort(f"No card for: {', '.join(unknown)} (styles need {groups.STYLE_MIN}+ artists)")
         out = CACHE / "preview"
         out.mkdir(parents=True, exist_ok=True)
-        draw_missing(build.parent, [(f"{s}.png", planned[s][1]) for s in slugs], out, print, min(WORKERS, len(slugs)))
-        print(f"wrote {len(slugs)} cards to {out}")
+        files = [(w.replace(":", "_").replace(" ", "-") + ".png", planned[w]) for w in wanted]
+        draw_missing(build.parent, files, out, print, min(WORKERS, len(files)))
+        print(f"wrote {len(files)} cards to {out}")
     except Abort as e:
         sys.exit(str(e))
 

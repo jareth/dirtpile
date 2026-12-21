@@ -51,6 +51,7 @@ sys.path.insert(0, str(ROOT))
 
 import build  # noqa: E402
 import cards  # noqa: E402
+import groups  # noqa: E402
 from headless import browser, site_server, wait_for  # noqa: E402
 from tests import fixtures  # noqa: E402
 from tests import site_logic  # noqa: E402
@@ -82,6 +83,7 @@ SCREENS = {
 
 # Share cards (cards.py), drawn as deploy draws them and compared like the screens.
 CARD_SLUGS = ("moss-arcade", "the-extraordinarily-long-named-collective")
+CARD_GROUPS = ("place_Brisbane", "style_math-rock")  # groups.py: a region, a style
 
 # Applied before each page loads: no transitions or caret blink, and no trail carried over
 # from the screen before (the artist page shows the artists visited this session).
@@ -764,10 +766,14 @@ def main():
 
         if draw_cards:
             version = json.loads((data_dir / "build" / "home.json").read_text(encoding="utf-8"))["version"]
-            planned = cards.plan(data_dir / "build", version, lambda s: s in CARD_SLUGS)
-            cards.draw_missing(data_dir, [(f"card-{s}.png", planned[s][1]) for s in CARD_SLUGS], OUTPUT,
-                               lambda m: None, len(CARD_SLUGS))
-            for s in CARD_SLUGS:
+            planned = {s: inputs for s, (_, inputs) in
+                       cards.plan(data_dir / "build", version, lambda s: s in CARD_SLUGS).items()}
+            now, found = groups.from_build(data_dir / "build", version)
+            planned |= {groups.name(g): groups.card_inputs(g, now) for g in found}
+            todo = CARD_SLUGS + CARD_GROUPS
+            cards.draw_missing(data_dir, [(f"card-{s}.png", planned[s]) for s in todo], OUTPUT,
+                               lambda m: None, len(todo))
+            for s in todo:
                 name = f"card-{s}"
                 shots[name] = (OUTPUT / (name + ".png")).read_bytes()
                 results.append({"name": name, "notes": [], "ok": True})

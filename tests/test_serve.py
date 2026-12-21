@@ -126,9 +126,13 @@ class DistModeTest(unittest.TestCase):
     def test_serves_dist_and_still_never_the_raw_crawl(self):
         dist = self.root / "dist"
         for rel in ("index.html", "app.abc123.js", "data/build/home.json", "data/raw/artists/x.json",
-                    "artist/nuera.html"):
+                    "artist/nuera.html", "pages/place/Gold-Coast.html", "pages/style/r-and-b.html"):
             (dist / rel).parent.mkdir(parents=True, exist_ok=True)
             (dist / rel).write_text("x", encoding="utf-8")
+        for rel, query in (("pages/place/Gold-Coast.html", "place=Gold%20Coast"),
+                           ("pages/style/r-and-b.html", "style=r%26b")):
+            (dist / rel).write_text(f'<meta property="og:url" content="https://e.test/explore?{query}">',
+                                    encoding="utf-8")
         started = self.run_main("--dist", "9999")
         self.assertEqual(started["address"], ("127.0.0.1", 9999))  # this machine only
         h = serve.Handler.__new__(serve.Handler)
@@ -138,6 +142,13 @@ class DistModeTest(unittest.TestCase):
         self.assertEqual(path("/data/build/home.json"), (dist / "data/build/home.json").resolve())
         self.assertEqual(path("/artist/x"), (dist / "index.html").resolve())
         self.assertEqual(path("/artist/nuera"), (dist / "artist/nuera.html").resolve())  # as .htaccess
+        # One place or style alone gets its own page (groups.py), however it's escaped.
+        for url in ("/explore?place=Gold%20Coast", "/explore?place=Gold+Coast"):
+            self.assertEqual(path(url), (dist / "pages/place/Gold-Coast.html").resolve())
+        self.assertEqual(path("/explore?style=r%26b"), (dist / "pages/style/r-and-b.html").resolve())
+        for url in ("/explore?place=Gold+Coast&sort=upload", "/explore?place=Perth", "/explore?style=..%2f..",
+                    "/explore?place=Gold+Coast+"):
+            self.assertEqual(path(url), (dist / "index.html").resolve(), url)
         self.assertFalse(path("/artist/..%2f..%2fdata%2fraw%2fartists%2fx").exists())  # refused: a 404
         self.assertFalse(path("/data/raw/artists/x.json").exists())
 

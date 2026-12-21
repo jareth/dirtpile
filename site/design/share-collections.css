@@ -1,0 +1,52 @@
+/* Mockups: share cards for places and styles. Builds on the artist card (cards/card.css). */
+.kicker { font-size: 28px; letter-spacing: .02em; margin-bottom: 6px; color: color-mix(in srgb, currentColor 75%, transparent); }
+
+/* E: banner */
+.E .block { padding-top: 40px; padding-bottom: 40px; }
+.E .style { padding-top: 30px; }
+.E .label { margin-bottom: 10px; }
+.freshrow { display: flex; gap: 34px; font-size: 30px; color: #16151d; white-space: nowrap; overflow: hidden; }
+.freshrow span { display: flex; align-items: center; gap: 12px; }
+.freshrow .mark { flex: none; }
+.E .foot { justify-content: flex-end; }
+
+/* F: wall of marks */
+.F { flex-direction: row; }
+.F .wall { flex: none; display: grid; grid-template-columns: repeat(3, 168px); gap: 12px; padding: 45px 0 45px 60px; align-content: center; }
+.F .side { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 45px 0 44px 48px; }
+.F .block { display: block; padding: 34px 60px 34px 40px; margin-bottom: 30px; }
+.F .name { font-size: 84px; }
+.F .where { font-size: 34px; }
+.F .chips { padding-right: 60px; flex-wrap: wrap; height: 108px; }
+.F .foot { padding: 0 60px 0 0; align-items: center; }
+.fresh-names { min-width: 0; font-size: 30px; color: #55545e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* G: the mix */
+.G .top { display: flex; align-items: flex-end; gap: 36px; padding: 70px 96px 0 96px; }
+.G .tab { flex: none; align-self: stretch; width: 28px; background: var(--sc, #e9e04a); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); }
+.G .top > div:nth-child(2) { flex: 1; min-width: 0; }
+.G .kicker { color: #6a6973; }
+.G .name { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.G .count { flex: none; text-align: right; font-size: 30px; color: #55545e; line-height: 1.2; }
+.G .count b { display: block; font: 500 72px/1 var(--display); color: #16151d; letter-spacing: -.02em; }
+.G .mix { display: flex; gap: 8px; margin: 56px 96px 0; height: 96px; }
+.G .seg { min-width: 0; background: var(--seg, var(--sc)); }
+.G .legend { display: flex; flex-wrap: wrap; gap: 14px 36px; margin: 24px 96px 0; height: 84px; overflow: hidden; }
+.G .lab { font-size: 30px; line-height: 36px; white-space: nowrap; }
+.G .lab .gicon, .G .lab .sw { display: inline-block; width: 26px; height: 26px; margin-right: 10px; vertical-align: -3px; }
+.G .lab .gicon .s { fill: var(--seg); }
+.G .lab .sw { background: var(--sc); }
+.G .lab span { color: #6a6973; }
+.G .foot { align-items: center; }
+
+/* H: banner, then the fresh list; its label runs up the left gutter */
+.H .block { padding-top: 32px; padding-bottom: 36px; }
+.H .list { position: relative; padding: 26px 72px 0 96px; }
+.H .label { position: absolute; left: 44px; top: 30px; margin: 0; writing-mode: vertical-rl; transform: rotate(180deg);
+            font-size: 24px; letter-spacing: .02em; white-space: nowrap; }
+.H .row { display: flex; align-items: center; gap: 22px; height: 64px; font-size: 38px; }
+.H .row .mark { flex: none; }
+.H .row > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.H .row b { font-weight: 500; color: #16151d; }
+.H .about { color: #6a6973; }
+.H .foot { position: absolute; right: 0; bottom: 0; padding: 0 72px 34px 0; }

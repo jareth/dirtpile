@@ -8,6 +8,8 @@
   /<file>          site/<file> (index.html, js/, style.css, design/ mockups)
   /artist/<slug>   artist/<slug>.html if there is one (deploy.py writes them into dist/),
                    as on the host
+  /explore?place=<place> or ?style=<style> alone
+                   pages/<kind>/<slug>.html if there is one (groups.py), as on the host
   anything else    site/index.html, so clean URLs (/explore?place=Brisbane, /artist/nuera)
                    work as they do on the host (.htaccess there). Folders are never listed.
 
@@ -17,6 +19,7 @@ on 127.0.0.1 only.
 """
 import functools
 import gzip
+import html
 import http.server
 import io
 import os
@@ -54,6 +57,23 @@ def host_gzip_types(path=HTACCESS):
     return frozenset(m.group(1).split())
 
 
+def group_page(query):
+    """A place's or style's own copy of the page, for /explore?<kind>=<value> and nothing
+    else, as .htaccess finds it on the host; None if there isn't one. The page's og:url
+    must name the same value: the host's rules match it exactly (no "Gold Coast ")."""
+    import groups
+    q = urllib.parse.parse_qsl(query, keep_blank_values=True)
+    if len(q) != 1 or q[0][0] not in ("place", "style") or not (name := groups.slug(q[0][1])):
+        return None
+    share = inside(SITE, ["pages", q[0][0], name[0] + ".html"])
+    if not (share and os.path.isfile(share)):
+        return None
+    with open(share, encoding="utf-8") as f:
+        m = re.search(r'<meta property="og:url" content="[^"?]*\?([^"]*)"', f.read())
+    own = urllib.parse.parse_qsl(html.unescape(m.group(1))) if m else []
+    return share if own == q else None
+
+
 def inside(folder, parts):
     """folder/parts as a resolved path, or None if it would land outside folder (a link
     pointing elsewhere, say)."""
@@ -73,6 +93,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """Map a URL path to a file, without the parent class (it decodes %-escapes a
         second time and only knows one folder). Anything that could step out of a folder
         is refused, and the resolved path must still be inside its folder (review S6)."""
+        query = path.split("#", 1)[0].partition("?")[2]
         path = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])
         parts = [p for p in path.split("/") if p not in ("", ".")]
         missing = str(DATA / "__missing__")  # doesn't exist: a 404
@@ -89,6 +110,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             share = inside(SITE, ["artist", parts[1] + ".html"])
             if share and os.path.isfile(share):
                 return share
+        if parts == ["explore"] and (share := group_page(query)):
+            return share
         local = inside(SITE, parts)
         # A file, or else the page: folders are never listed (the host has -Indexes).
         return local if local and os.path.isfile(local) else str(SITE / "index.html")

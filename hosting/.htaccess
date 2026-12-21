@@ -18,6 +18,21 @@ DirectoryIndex index.html
   # artist/<slug>.html, with that artist's title and link-preview tags) gets that copy.
   RewriteCond %{REQUEST_FILENAME}.html -f
   RewriteRule ^artist/[a-z0-9-]+$ $0.html [L]
+  # The same for one place or one style (groups.py): /explore?place=Gold+Coast (or
+  # Gold%20Coast) goes to pages/place/Gold-Coast, then to its .html copy if there is one,
+  # else on to index.html. Values of one to four plain words here; deploy.py adds a rule
+  # for each of the few others below. Anything else in the query gets index.html.
+  RewriteCond %{QUERY_STRING} ^(place|style)=([A-Za-z0-9]+)$
+  RewriteRule ^explore$ pages/%1/%2 [L]
+  RewriteCond %{QUERY_STRING} ^(place|style)=([A-Za-z0-9]+)(?:%20|\+)([A-Za-z0-9]+)$
+  RewriteRule ^explore$ pages/%1/%2-%3 [L]
+  RewriteCond %{QUERY_STRING} ^(place|style)=([A-Za-z0-9]+)(?:%20|\+)([A-Za-z0-9]+)(?:%20|\+)([A-Za-z0-9]+)$
+  RewriteRule ^explore$ pages/%1/%2-%3-%4 [L]
+  RewriteCond %{QUERY_STRING} ^(place|style)=([A-Za-z0-9]+)(?:%20|\+)([A-Za-z0-9]+)(?:%20|\+)([A-Za-z0-9]+)(?:%20|\+)([A-Za-z0-9]+)$
+  RewriteRule ^explore$ pages/%1/%2-%3-%4-%5 [L]
+  # Group pages with other characters (deploy.py)
+  RewriteCond %{REQUEST_FILENAME}.html -f
+  RewriteRule ^pages/(place|style)/[A-Za-z0-9-]+$ $0.html [L]
   RewriteCond %{REQUEST_URI} !^/data/
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteRule ^ index.html [L]
@@ -26,11 +41,12 @@ DirectoryIndex index.html
 <IfModule mod_headers.c>
   # Code and styles have a hash of their contents in the name, and each build's data
   # folder is never changed: cache them for a year. index.html, the artist pages
-  # (artist/<slug>.html) and home.json change with each deploy: check them every time.
+  # (artist/<slug>.html), place and style pages (pages/) and home.json change with each
+  # deploy: check them every time.
   <FilesMatch "\.(js|css|woff2)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
-  # Preview images (cards/<slug>.<hash>.png) are named by their content too.
+  # Preview images (cards/<name>.<hash>.png) are named by their content too.
   <If "%{REQUEST_URI} =~ m#^/cards/#">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </If>

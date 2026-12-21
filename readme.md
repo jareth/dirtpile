@@ -580,6 +580,16 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
   with a white tab behind the logo; the whole card in the state colour (too bold on
   some colours); the site page with a state band (good balance, too little colour);
   a poster with the mark on a colour panel (uneven, cluttered on the left).
+- **Place and style cards (decided 22 Dec, layout H):** the artist card's banner without
+  the mark (kind, "Region · QLD", the name, "863 local artists"), in the state colour,
+  or for a style a colour picked by its name; then its four freshest artists, one line
+  each with their mark: genres for a place, where they're from for a style, cut with
+  "…" when long. The list's label runs up the left gutter so the rows can be large; it
+  says "Fresh right now" when all four are fresh (the site's badge), else "Latest" (a
+  small region's newest may be years old). Rejected: top styles and a genre mix bar
+  (every place is mostly indie, pop and rock, and every style mostly Melbourne, Sydney
+  and Brisbane, so the cards would all say the same); a wall of artists' marks (marks
+  alone say too little for half the card). Mockups: `site/design/share-collections.*`.
 - **Genre icons (21 Dec):** each genre chip, on the artist page and on share cards,
   starts with the genre's shape in the colour it has in the artist's mark
   (`genreIcon` in `marks.js`; grey circle for a genre without a shape), so the chips
@@ -780,8 +790,8 @@ needed).
   index.html otherwise; serve.py `--dist` does the same. They go up as one tar archive,
   unpacked into `artist.part` and swapped in with index.html (about 7,800 files, 30 MB).
   The site's own pages use one Topsoil card, `site/share.png` (1200x630), drawn from
-  `site/design/share-card.html` by `py tools/share_card.py`. Other explore links
-  (`/explore?place=...`) keep it. After the first upload, check
+  `site/design/share-card.html` by `py tools/share_card.py`. Explore links with more
+  than one place or style in them keep it. After the first upload, check
   `curl -s https://topsoil.vanbone.com/artist/<slug> | grep og:title`.
 - **Artist share cards (added 21 Dec):** each artist page's preview image is its own
   card (design: Design, share cards), `cards/<slug>.<hash>.png`. `cards.py` draws them
@@ -801,9 +811,30 @@ needed).
   - Upload: only images the host lacks (one archive), before the artist pages; a list
     of the images in use goes up too, and the rest are deleted after the swap. About
     48 KB each, 375 MB for every artist (21 Dec).
-  - `py cards.py <slug> ...` draws some to `data/cards/preview/` to look at.
+  - `py cards.py <slug> ...` draws some to `data/cards/preview/` to look at; so do
+    `place:Brisbane`, `place:VIC` and `"style:hip hop"`.
   - `headless.py` holds the browser driver and local server, shared with the render
     tests, which also draw two fixture cards against baselines.
+- **Place and style previews (added 22 Dec):** an explore link to one place or one style
+  alone (`/explore?place=Brisbane`, `?place=VIC`, `?style=shoegaze`) gets its own
+  preview too: `groups.py` lists every state, region and style with 10+ artists
+  (`STYLE_MIN`; 466 on 22 Dec: 59 places, 407 styles), each with the explore page's own
+  list (same rules and order, checked against `tests/site_logic.py`). deploy.py writes
+  `pages/<kind>/<slug>.html` for each (title as the page sets it, a description with
+  the count and the first three artists, og:url the explore URL) and its card
+  (`cards/<kind>_<slug>.<hash>.png`; "_" is never in an artist slug).
+  - Finding the page: explore URLs carry the place or style in the query, which plain
+    file paths can't. `.htaccess` maps a value of one to four plain words, however the
+    browser escaped the spaces ("+" from the filters, "%20" from links), to
+    `pages/<kind>/<words joined by "-">`, then serves that path's `.html` if it exists,
+    as for artists. The few values with other characters (`r&b`, `80's`,
+    `Mid West & Wheatbelt`) get one exact rule each, written into `dist/.htaccess` by
+    deploy.py at its marker line. Anything else in the query (a second style, a sort)
+    gets index.html. `tests/test_groups.py` runs the rules on each way a URL can be
+    escaped; serve.py `--dist` does the same as the host. The folder is `pages/`, not
+    `explore/`: a folder named like the page path could make Apache add a slash.
+  - Fresh lists change with each build, so some cards are redrawn each deploy (about
+    470 in all, a few minutes).
 - **Clean URLs:** `/explore?...` and `/artist/<slug>`; `.htaccess` sends every page path
   to index.html, but not `/data/` (a missing data file is a 404). serve.py does the same
   locally.
