@@ -1,6 +1,7 @@
 """deploy.py: assembling dist/, the publishing guard, and the upload order. ssh and scp
 are never run: subprocess is replaced with a recorder."""
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -93,6 +94,21 @@ class AssembleTest(DeployCase):
         published += [(dist / names["js"] / n).read_text(encoding="utf-8") for n in modules]
         for text in published:  # no notes on the project's scripts reach the public site
             self.assertNotRegex(text, r"<!--|/\*|\b\w+\.py\b")
+        # The page names its data version and preloads that data and the two main fonts.
+        self.assertIn(f'<meta name="data-version" content="{version}">', page)
+        for f in ("home", "core"):
+            self.assertIn(f'<link rel="preload" href="/data/build/{version}/{f}.json" as="fetch" crossorigin', page)
+        fonts = re.findall(r'<link rel="preload" href="/fonts/([^"]+)" as="font"', page)
+        main_fonts = ("dm-sans-latin.woff2", "syne-latin.woff2")
+        self.assertEqual(sorted(fonts), sorted(names[f"fonts/{n}"] for n in main_fonts))
+        self.assertTrue((dist / "fonts" / fonts[0]).is_file())
+        # The version folder has its own home.json, and a gzip -9 copy of every file.
+        folder = dist / "data" / "build" / version
+        self.assertEqual((folder / "home.json").read_bytes(), (dist / "data" / "build" / "home.json").read_bytes())
+        plain = sorted(folder.rglob("*.json"))
+        self.assertEqual(names["gzipped"], len(plain))
+        for path in plain:
+            self.assertEqual(gzip.decompress(path.with_name(path.name + ".gz").read_bytes()), path.read_bytes())
         self.assertFalse((dist / "design").exists())  # mockups stay local
         self.assertFalse((dist / "cards" / "card.html").exists())  # so does the card page (site/cards/)
 
@@ -544,9 +560,34 @@ class UploadTest(DeployCase):
         self.assertEqual(patterns, ["app.*.js", "style.*.css", "public_html/site/fonts/*.woff2"])
         # Module folders: only those under js/, never the one this deploy uses.
         _, _, names = self.upload()
-        old = next(p for p in steps if "rm -rf {}" in p)
+        old = next(p for p in steps if p.startswith("find public_html/site/js "))
         self.assertEqual(old, f"find public_html/site/js -mindepth 1 -maxdepth 1 -type d "
                               f"! -name {names['js'][3:]} -mtime +7 -exec rm -rf {{}} +")
+        # Data folders: never the newest two, and others only a week after retiring.
+        data = next(p for p in steps if p.startswith("(ls -d [0-9]*T[0-9]*"))
+        self.assertEqual(data, "(ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -2 | "
+                               "xargs -r -I % find % -maxdepth 0 -mtime +7 -exec rm -rf {} +)")
+
+    def test_live_files_are_retired_before_the_swap(self):
+        """Pages are cached for up to a day: what the live page uses is marked as changed
+        now, before the new page goes in, so the cleanup keeps it a week from today."""
+        cmds, _, _ = self.upload()
+        swap = next(c[2] for c in cmds if "mv public_html/site/index.html.part" in " ".join(c))
+        retire = deploy.retire_live("public_html/site")
+        self.assertTrue(swap.startswith(retire + " && "))  # first, before the new page goes in
+        self.assertIn("touch -c", retire)  # never creates what's missing
+        for ref in ("js/0123456789", "style.0123456789.css", "data/build/20261221T111604"):
+            self.assertRegex(ref, deploy.LIVE_REFS)
+
+    def test_existing_data_folder_gets_its_home_json(self):
+        """A data folder uploaded before pages pinned the version lacks the home.json the
+        new page loads: it goes in before the page does."""
+        cmds, version, _ = self.upload(have=True)
+        flat = [" ".join(c) for c in cmds]
+        copy = next(i for i, c in enumerate(flat) if c.endswith(f"user@host:public_html/site/data/build/{version}/"))
+        self.assertIn(f"{version}{os.sep}home.json ", flat[copy])
+        swap = next(i for i, c in enumerate(flat) if "mv public_html/site/index.html.part" in c)
+        self.assertLess(copy, swap)
 
     def test_only_cards_the_host_lacks_are_uploaded(self):
         _, names = self.assemble()
@@ -656,7 +697,20 @@ class HostingTest(unittest.TestCase):
         # An artist's own page first, for the slugs deploy.py writes pages for.
         self.assertLess(ht.index("RewriteRule ^artist/[a-z0-9-]+$ $0.html [L]"), ht.index("RewriteRule ^ index.html"))
         self.assertEqual(deploy.SLUG_RE.pattern, "[a-z0-9-]+")
-        self.assertIn('<FilesMatch "(\\.html|^home\\.json)$">', ht)  # never cached as immutable
+        # Pages for an hour, then a day more while checking; never as immutable.
+        self.assertIn('<FilesMatch "\\.html$">\n    Header set Cache-Control '
+                      '"public, max-age=3600, stale-while-revalidate=86400"', ht)
+        self.assertIn("<If \"%{REQUEST_URI} == '/data/build/home.json'\">\n"
+                      "    Header set Cache-Control \"no-cache\"", ht)
+
+    def test_htaccess_serves_precompressed_data(self):
+        ht = (ROOT / "hosting" / ".htaccess").read_text(encoding="utf-8")
+        rule = "RewriteRule ^data/build/\\d{8}T\\d{6}/.+\\.json$ $0.gz [L]"
+        self.assertIn("RewriteCond %{HTTP:Accept-Encoding} gzip\n"
+                      "  RewriteCond %{REQUEST_FILENAME}.gz -f\n  " + rule, ht)
+        self.assertIn("RewriteRule \\.json\\.gz$ - [T=application/json,E=no-gzip:1]", ht)
+        self.assertLess(ht.index(rule), ht.index("RewriteRule ^ index.html"))
+        self.assertIn('<FilesMatch "\\.json\\.gz$">\n    Header set Content-Encoding gzip', ht)
 
     def test_csp_allows_no_inline_or_foreign_script(self):
         """Review S2: script only from the site itself, so a missed escape can't run code."""

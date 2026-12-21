@@ -21,8 +21,12 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 0h16v6.4L6.4 16H0z' fill='%23ff6a4d'/%3E%3C/svg%3E">
 <!-- deploy.py renames style.css with a hash of its contents, and puts js/ in a folder
      named by a hash of all its files; serve.py sends them uncached. The preloads fetch
-     every module at once, not each only after the module importing it. -->
+     every module at once, not each only after the module importing it, and the two
+     fonts every page uses before the styles ask for them (deploy.py hashes their names
+     too). deploy.py also adds the data version and preloads for its data (data.js). -->
 <link rel="stylesheet" href="/style.css">
+<link rel="preload" href="/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/syne-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="modulepreload" href="/js/main.js">
 <link rel="modulepreload" href="/js/data.js">
 <link rel="modulepreload" href="/js/html.js">

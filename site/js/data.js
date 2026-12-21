@@ -5,6 +5,10 @@
 // Needs to be served over http (fetch doesn't work from file://).
 
 const BUILD = "/data/build/";  // served from the site root, locally (serve.py) and live
+// The data version the page was published with (deploy.py adds the tag), so a cached page
+// always loads the data it went out with, from a folder that never changes. Locally there's
+// no tag: home.json from the top of data/build/, which names the version.
+const PINNED = document.querySelector('meta[name="data-version"]')?.content;
 export const UNEARTHED = "https://www.abc.net.au/triplejunearthed/artist/";
 
 // What has loaded so far. Each part is set once, by loadHome or loadCore.
@@ -78,7 +82,7 @@ export function rowsToArtists({ fields, rows }) {
 }
 
 export async function loadHome() {
-  const home = await getJSON(`${BUILD}home.json`);
+  const home = await getJSON(PINNED ? `${BUILD}${PINNED}/home.json` : `${BUILD}home.json`);
   home.styles = home.styles.map(([term, artists]) => ({ term, artists }));
   site.home = home;
   site.now = new Date(home.builtAt);

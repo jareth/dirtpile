@@ -11,6 +11,14 @@ DirectoryIndex index.html
   RewriteCond %{HTTP:X-Forwarded-Proto} !https
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
+  # Data files as deploy.py compressed them (<file>.json.gz beside each, gzip -9: about a
+  # third smaller than the host's own gzip), to browsers that take gzip. no-gzip keeps
+  # mod_deflate from compressing them again; the headers below say what they are.
+  RewriteCond %{HTTP:Accept-Encoding} gzip
+  RewriteCond %{REQUEST_FILENAME}.gz -f
+  RewriteRule ^data/build/\d{8}T\d{6}/.+\.json$ $0.gz [L]
+  RewriteRule \.json\.gz$ - [T=application/json,E=no-gzip:1]
+
   # Clean URLs: every page path (/explore, /artist/nuera) is index.html; the page reads
   # the path itself. Real files and the data folder are served as they are, so a
   # missing data file is a 404, not a page.
@@ -41,10 +49,18 @@ DirectoryIndex index.html
 <IfModule mod_headers.c>
   # Code and styles have a hash of their contents in the name, and each build's data
   # folder is never changed: cache them for a year. index.html, the artist pages
-  # (artist/<slug>.html), place and style pages (pages/) and home.json change with each
-  # deploy: check them every time.
+  # (artist/<slug>.html) and place and style pages (pages/) change with each deploy, at
+  # most twice a day, and needn't be the latest: an hour, then up to a day more shown
+  # from the cache while it checks for a new one. Each names the data version it went
+  # out with (data.js), and deploy.py keeps a week of data folders, code and styles, so
+  # a cached page always finds its files. The top-level home.json is only for pages from
+  # before the version was pinned (Dec 2026): checked every time.
   <FilesMatch "\.(js|css|woff2)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  <FilesMatch "\.json\.gz$">
+    Header set Content-Encoding gzip
+    Header append Vary Accept-Encoding
   </FilesMatch>
   # Preview images (cards/<name>.<hash>.png) are named by their content too.
   <If "%{REQUEST_URI} =~ m#^/cards/#">
@@ -53,9 +69,12 @@ DirectoryIndex index.html
   <If "%{REQUEST_URI} =~ m#^/data/build/\d{8}T\d{6}/#">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </If>
-  <FilesMatch "(\.html|^home\.json)$">
-    Header set Cache-Control "no-cache"
+  <FilesMatch "\.html$">
+    Header set Cache-Control "public, max-age=3600, stale-while-revalidate=86400"
   </FilesMatch>
+  <If "%{REQUEST_URI} == '/data/build/home.json'">
+    Header set Cache-Control "no-cache"
+  </If>
   # What pages may load: the site's own code, data and fonts (no other hosts), and the
   # data: favicon. style-src-attr allows the card colour (style="--c:...") in cards.js.
   # No inline or eval'd script, so a missed escape in site/js can't run code. serve.py

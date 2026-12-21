@@ -10,7 +10,9 @@ ssh and scp that come with Windows (or any OpenSSH), with your SSH key: no passw
 stored or asked for here (ssh itself asks if it needs one).
 
 What dist/ holds:
-  index.html           site/index.html, pointing at the hashed files below
+  index.html           site/index.html less its comments, pointing at the hashed files
+                       below, with the data version it goes out with and preloads for
+                       that data and the two main fonts (data.js loads that version)
   js/<hash>/           site/js/, the modules: the folder is named by a hash of them all,
                        and their imports are relative, so they work unchanged
   style.<hash>.css     site/style.css, named by a hash of its contents
@@ -26,16 +28,22 @@ What dist/ holds:
                        .htaccess serves for /explore?place=... or ?style=... alone
   cards/<name>.<hash>.png  the preview images, drawn by cards.py (a headless browser)
                        and kept in data/cards/ so only changed ones are redrawn
-  data/build/home.json and data/build/<version>/   the latest build (py build.py)
+  data/build/<version>/   the latest build (py build.py), with home.json copied in (what
+                       pages load) and a .json.gz beside each file (gzip -9; .htaccess
+                       serves them)
+  data/build/home.json  for pages cached from before the version was pinned
 
 Upload order, so a visitor never sees a half-published site: the new data folder
 (uploaded under a temporary name, then renamed), the hashed files, the preview images
 the host doesn't have yet, the artist and group pages (an archive each, unpacked beside
 the live folders), home.json, then index.html and the page folders swapped in. Images no
-page uses any more are deleted after the swap. Afterwards the host keeps the newest two data folders (as build.py does
-locally) and drops hashed files (fonts included) more than a week old.
+page uses any more are deleted after the swap. Pages are cached for up to a day
+(.htaccess), so before the swap the files the live page uses are marked as retired now
+(retire_live). Afterwards the host keeps the newest two data folders, and drops older
+data folders and hashed files (fonts included) retired more than a week ago.
 """
 import argparse
+import gzip
 import hashlib
 import html
 import json
@@ -64,7 +72,8 @@ DIST = ROOT / "dist"
 DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
 SITE_URL = "https://topsoil.vanbone.com"  # for the artist pages' og:url and canonical link
 SLUG_RE = re.compile(r"[a-z0-9-]+")  # artist pages only for plain slugs (a few start with "-")
-KEEP_VERSIONS = 2
+KEEP_VERSIONS = 2  # data folders always kept, newest first, however old
+KEEP_DAYS = 7  # files a live page used stay this long after a deploy replaces them
 PAGE_FOLDERS = ("artist", "pages")  # page copies for link previews, uploaded as archives
 
 # What the published data may contain (build.py, write_site). Anything else stops the
@@ -83,14 +92,15 @@ def hashed(name, data):
     return f"{p.stem}.{hashlib.sha256(data).hexdigest()[:10]}{p.suffix}"
 
 
-def hash_font_urls(css, names):
-    """Point style.css's /fonts/<name>.woff2 URLs at the hashed copies."""
+def hash_font_urls(text, names, source="style.css"):
+    """Point /fonts/<name>.woff2 URLs (style.css's, index.html's preloads) at the hashed
+    copies."""
     def swap(m):
         key = f"fonts/{m.group(1)}"
         if key not in names:
-            raise Abort(f"site/style.css refers to /{key}, which site/fonts/ doesn't have")
+            raise Abort(f"site/{source} refers to /{key}, which site/fonts/ doesn't have")
         return f"/fonts/{names[key]}"
-    return re.sub(r"/fonts/([\w.-]+\.woff2)", swap, css)
+    return re.sub(r"/fonts/([\w.-]+\.woff2)", swap, text)
 
 
 def check_data(version):
@@ -361,7 +371,9 @@ def assemble():
     if page.count('"/style.css"') != 1:
         raise Abort('site/index.html should refer to "/style.css" exactly once')
     page = page.replace('"/style.css"', f'"/{names["style.css"]}"')
+    page = hash_font_urls(page, names, "index.html")
     names["js"], page = copy_modules(page)
+    page = pin_data(page, version)
     with open(DIST / "index.html", "w", encoding="utf-8", newline="\n") as f:
         f.write(page)
     now, found = groups.from_build(BUILD, version)
@@ -381,6 +393,8 @@ def assemble():
     write_htaccess(found)
     shutil.copy2(BUILD / "home.json", DIST / "data" / "build")
     shutil.copytree(BUILD / version, DIST / "data" / "build" / version)
+    shutil.copy2(BUILD / "home.json", DIST / "data" / "build" / version)  # the copy pages load
+    names["gzipped"] = precompress(DIST / "data" / "build" / version)
 
     all_files = [p for p in DIST.rglob("*") if p.is_file()]
     files, size = len(all_files), sum(p.stat().st_size for p in all_files)
@@ -399,6 +413,37 @@ def strip(name, how, text):
         return how(text)
     except ValueError as e:
         raise Abort(f"site/{name}: can't strip comments: {e}") from None
+
+
+def pin_data(page, version):
+    """index.html with the data version it goes out with, and preloads for that data
+    (data.js reads the tag). A cached page then loads the data it was published with,
+    from a folder that never changes, and both files start with the modules rather than
+    after them. core.json at low priority: the page itself comes first."""
+    folder = f"/data/build/{version}"
+    tags = (f'<meta name="data-version" content="{version}">\n'
+            f'<link rel="preload" href="{folder}/home.json" as="fetch" crossorigin>\n'
+            f'<link rel="preload" href="{folder}/core.json" as="fetch" crossorigin fetchpriority="low">\n')
+    if page.count("</head>") != 1 or 'name="data-version"' in page:
+        raise Abort("site/index.html should have one </head> and no data-version tag of its own")
+    return page.replace("</head>", tags + "</head>")
+
+
+# Data files compressed here at the highest level, served by the host as they are
+# (.htaccess); its own gzip is lighter (core.json: 836 KB, against 561 KB here).
+GZIP_LEVEL = 9
+
+
+def precompress(folder):
+    """Write <file>.json.gz beside each JSON file under folder; returns how many."""
+    count = 0
+    for path in sorted(Path(folder).rglob("*.json"), key=str):
+        # mtime=0: the same data gives the same bytes, so a rebuild can't look changed.
+        with open(path.with_name(path.name + ".gz"), "wb") as out, \
+                gzip.GzipFile(filename="", mode="wb", fileobj=out, compresslevel=GZIP_LEVEL, mtime=0) as z:
+            z.write(path.read_bytes())
+        count += 1
+    return count
 
 
 def copy_modules(page):
@@ -462,14 +507,19 @@ def upload(host, remote, version, names):
     have = run([ssh, host, f"mkdir -p {data} && test -d {data}/{version} && echo have || echo need"],
                capture=True).strip()
     if have == "need":
-        print(f"uploading data/build/{version} (about 260 files)")
+        print(f"uploading data/build/{version} (about 520 files, with the .gz copies)")
         run([ssh, host, f"rm -rf {data}/{version}.part"])
         run([scp, "-r", "-q", str(DIST / "data" / "build" / version), f"{host}:{data}/{version}.part"])
         # scp from Windows creates folders the web server can't read (403): folders 755,
         # files 644, before the folder goes live.
         run([ssh, host, f"chmod -R u=rwX,go=rX {data}/{version}.part && mv {data}/{version}.part {data}/{version}"])
     else:
+        # Uploaded by a deploy from before pages pinned the version: it may lack the
+        # folder's own home.json, which the new page loads. (Missing .gz copies only
+        # mean the host compresses as before.)
         print(f"data/build/{version} is already on the host")
+        run([scp, "-q", str(DIST / "data" / "build" / version / "home.json"),
+             str(DIST / "data" / "build" / version / "home.json.gz"), f"{host}:{data}/{version}/"])
     top = [str(DIST / n) for n in (names["style.css"], ".htaccess", "robots.txt", "share.png")]
     run([scp, "-q"] + top + [f"{host}:{remote}/"])
     run([scp, "-r", "-q", str(DIST / "js"), f"{host}:{remote}/"])
@@ -514,6 +564,7 @@ def upload(host, remote, version, names):
     run([scp, "-q", str(DIST / "data" / "build" / "home.json"), f"{host}:{data}/home.json.part"])
     run([scp, "-q", str(DIST / "index.html"), f"{host}:{remote}/index.html.part"])
     run([ssh, host, " && ".join([
+        retire_live(remote),
         # Also repairs folders from earlier deploys (an already uploaded data folder is
         # skipped above): every page file readable, nothing writable by others.
         f"chmod -R u=rwX,go=rX {remote}/data {remote}/index.html.part {data}/home.json.part",
@@ -526,15 +577,35 @@ def upload(host, remote, version, names):
         # Preview images no page uses now ("--": some slugs start with "-").
         f"(cd {remote}/cards && ls | grep -vxF -f ../cards.txt.part | xargs -r rm -f --)",
         f"rm {remote}/cards.txt.part",
-        # Newest two data folders stay (a page open during a deploy keeps working).
-        f"cd {data} && (ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -{KEEP_VERSIONS} | xargs -r rm -rf)",
+        # Data folders: the newest two always stay (a page open during a deploy keeps
+        # working); older ones once retire_live's mark is a week old.
+        f"cd {data} && (ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -{KEEP_VERSIONS} | "
+        f"xargs -r -I % find % -maxdepth 0 -mtime +{KEEP_DAYS} -exec rm -rf {{}} +)",
         # app.*.js: the single script before the modules (Dec 2026).
         f"cd ~ && find {remote} -maxdepth 2 -type f \\( -name 'app.*.js' -o -name 'style.*.css' "
-        f"-o -path '{remote}/fonts/*.woff2' \\) -mtime +7 -delete",
+        f"-o -path '{remote}/fonts/*.woff2' \\) -mtime +{KEEP_DAYS} -delete",
         # Module folders from earlier deploys; never this deploy's, however old it is.
-        f"find {remote}/js -mindepth 1 -maxdepth 1 -type d ! -name {names['js'][3:]} -mtime +7 -exec rm -rf {{}} +",
+        f"find {remote}/js -mindepth 1 -maxdepth 1 -type d ! -name {names['js'][3:]} -mtime +{KEEP_DAYS} "
+        f"-exec rm -rf {{}} +",
     ])])
     print(f"published data version {version}")
+
+
+# What a live page loads, as the page names it: modules, styles, data (since pinned).
+LIVE_REFS = r"(js/[0-9a-f]{10}|style\.[0-9a-f]{10}\.css|data/build/[0-9]{8}T[0-9]{6})"
+
+
+def retire_live(remote):
+    """A remote command that marks the files the live page uses (index.html, and the
+    fonts its styles name) as changed now, just before this deploy replaces it. The
+    cleanup goes by that time, so pages browsers cached from it (up to a day) keep
+    finding their files for KEEP_DAYS, however long ago those files were uploaded.
+    touch -c: nothing that's missing is created."""
+    fonts = r"fonts/[A-Za-z0-9._-]+\.woff2"
+    return (f"(cd {remote} && if test -f index.html; then "
+            f"refs=$(grep -oE '{LIVE_REFS}' index.html | sort -u); "
+            f"fonts=$(for f in $refs; do case $f in *.css) grep -oE '{fonts}' $f;; esac; done); "
+            f"echo $refs $fonts | xargs -r touch -c; fi)")
 
 
 def main():

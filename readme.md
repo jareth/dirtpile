@@ -613,7 +613,8 @@ The full crawl (7,767 artists) made a single `explore.js` of 28.5 MB (4.6 MB gzi
   `site/js/model.js`, `reason_text` in `build.py`).
 - The shard is an FNV-1a hash of the slug, the same in Python and JS.
 - Each build goes in a new folder named by its time, and `home.json` is written last,
-  so an open page never mixes two builds. The newest two folders are kept.
+  so an open page never mixes two builds. The newest two folders are kept (locally;
+  the host keeps more, see Hosting).
 - Style suggestions only include terms used by at least two artists; any term still
   works as a filter.
 - The site asks for a file again (3 tries) after a dropped connection, a stall or a 5xx,
@@ -762,8 +763,8 @@ needed).
   and uploads over SSH with the user's key (Windows' ssh and scp; no password stored).
   Upload order keeps the live site whole: new data folder (temporary name, then
   renamed), hashed files, home.json, index.html. The host keeps the newest two data
-  folders, and drops hashed files and module folders more than a week old (never the
-  live one).
+  folders, and drops older data folders, hashed files and module folders a week after
+  they stopped being live (never the live ones; see Caching for why).
   The site folder on the host comes from `--dir` or `TOPSOIL_DIR`.
   Before any ssh or scp call, deploy.py checks its inputs, because they go unquoted
   into remote commands that include `rm -rf` (added 20 Dec): the data version must be a
@@ -845,9 +846,33 @@ needed).
 - **Clean URLs:** `/explore?...` and `/artist/<slug>`; `.htaccess` sends every page path
   to index.html, but not `/data/` (a missing data file is a 404). serve.py does the same
   locally.
-- **Caching (.htaccess):** hashed files and versioned data folders for a year;
-  index.html and home.json checked every time; gzip for JSON, CSS and JS (core.json
-  2.1 MB becomes about 550 KB); HTTPS redirect.
+- **Caching (.htaccess):** hashed files and versioned data folders for a year; gzip
+  for JSON, CSS and JS; HTTPS redirect.
+- **Faster loads (decided 22 Dec):** measured on the live site, every request to
+  the host costs about 240 ms and it speaks only HTTP/1.1 (six requests at a time).
+  Deploys come at most twice a day and the latest isn't critical, so:
+  - Pages (index.html, artist and group pages) are cached for an hour, then up to a
+    day more from the cache while the browser checks for a new one
+    (`stale-while-revalidate`), so a repeat visit draws without waiting on the host.
+    They were checked every time before.
+  - Each page names the data version it went out with (`<meta name="data-version">`,
+    added by deploy.py) and loads `data/build/<version>/home.json`, a copy in the
+    never-changing folder. A cached page always gets the data it was published with.
+    The top-level home.json stays, checked every time, for pages from before.
+  - So a cached page always finds its files, each deploy first marks what the live
+    page uses (its modules, styles, fonts and data folder) as changed now
+    (`retire_live`), and the cleanup removes things a week after that, not a week after
+    their upload. Before, a module folder that had been live for months could go the
+    moment a new deploy replaced it. The newest two data folders always stay.
+  - The page preloads its home.json and core.json (core at low priority) and the two
+    Latin fonts every page uses, so they start with the modules instead of after them
+    (home.json started at about 2.6 s on a first visit).
+  - deploy.py writes a gzip -9 copy beside each data file, which .htaccess serves to
+    browsers that take gzip: core.json goes from 836 KB with the host's own gzip to
+    about 560 KB. Brotli would be smaller still but needs a dependency.
+  - Not done: bundling the 13 modules into one file (saves about two round trips on a
+    first visit, but needs a bundler), and a CDN with Australian servers in front of
+    the host (the biggest win, but DNS would move to the CDN).
 - **Content-Security-Policy (.htaccess, added 20 Dec):** script only from the site
   itself (no inline or eval'd script), styles and fonts from the site only (no Google or
   other hosts since fonts went self-hosted), the `data:` favicon, and inline `style=` attributes only (for the
