@@ -12,10 +12,13 @@
                    work as they do on the host (.htaccess there). Folders are never listed.
 
 Nothing is cached, so edits show on reload. Pages get the same Content-Security-Policy
-as the host (read from hosting/.htaccess). Listens on 127.0.0.1 only.
+as the host, and the same types are gzipped (both read from hosting/.htaccess). Listens
+on 127.0.0.1 only.
 """
 import functools
+import gzip
 import http.server
+import io
 import os
 import re
 import sys
@@ -40,6 +43,17 @@ def host_csp(path=HTACCESS):
     return m.group(1)
 
 
+def host_gzip_types(path=HTACCESS):
+    """The content types the host gzips (mod_deflate in hosting/.htaccess). Gzip also
+    makes local loads steadier: on the dev machine, antivirus web scanning cuts off some
+    local HTTP transfers partway, more often the more bytes they carry (readme, Site)."""
+    with open(path, encoding="utf-8") as f:
+        m = re.search(r"^\s*AddOutputFilterByType DEFLATE (.+)$", f.read(), re.M)
+    if not m:
+        raise common.Abort(f"No AddOutputFilterByType DEFLATE line in {path}")
+    return frozenset(m.group(1).split())
+
+
 def inside(folder, parts):
     """folder/parts as a resolved path, or None if it would land outside folder (a link
     pointing elsewhere, say)."""
@@ -50,6 +64,7 @@ def inside(folder, parts):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     csp = host_csp()
+    gzip_types = host_gzip_types()
     # Browsers run module scripts only when sent as JavaScript, and Python's guess can
     # come from the Windows registry (text/plain on some machines).
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript"}
@@ -77,6 +92,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         local = inside(SITE, parts)
         # A file, or else the page: folders are never listed (the host has -Indexes).
         return local if local and os.path.isfile(local) else str(SITE / "index.html")
+
+    def send_head(self):
+        """The file gzipped, as the host sends it, when the browser accepts gzip and the
+        type is one the host compresses; otherwise as the parent class sends it."""
+        path = self.translate_path(self.path)
+        ctype = self.guess_type(path)
+        if (not os.path.isfile(path) or ctype.split(";")[0] not in self.gzip_types
+                or "gzip" not in self.headers.get("Accept-Encoding", "")):
+            return super().send_head()
+        with open(path, "rb") as f:
+            body = gzip.compress(f.read(), compresslevel=6)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        return io.BytesIO(body)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")

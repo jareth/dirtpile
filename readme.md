@@ -358,6 +358,16 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
   `py serve.py` and open http://127.0.0.1:8765/; the page fetches `/data/build/` and
   uses clean URLs (`/explore?place=Brisbane`, `/artist/moss-arcade`), so it needs serve.py
   locally (not file:// or a plain file server).
+  **Local loads stalling (found 21 Dec):** on the dev machine, some local HTTP
+  transfers stop partway (often the first after a pause) and are held for about 20 s,
+  though serve.py has sent them in full. It isn't serve.py: a bare socket server sending
+  the same bytes lost 38 of 100 when they looked like HTTP and 0 of 100 when they
+  didn't. Antivirus scanning of local HTTP is the likely cause;
+  an exception for `http://127.0.0.1:*` and `http://localhost:*`
+  should end it. Small files never stalled, and gzip cut the rate about 3 times. So
+  serve.py gzips the types the host does (read from hosting/.htaccess), and `getJSON`
+  gives a try up after 6 s with no bytes arriving, rather than after a fixed 10 s (30 s
+  for core.json), so a stall costs about 6 s instead of 20 to 30.
   Start box (artist, region or Indigenous place name, style), explore view (state,
   region, several styles with all/any, include inferred styles, active-within, sorts),
   and artist pages with related artists, the reason for each link, and a trail of

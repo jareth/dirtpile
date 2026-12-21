@@ -1,5 +1,6 @@
 """serve.py: the local server lays files out like the host, and never serves the raw crawl."""
 import contextlib
+import gzip
 import http.server
 import io
 import os
@@ -163,6 +164,47 @@ class HeadersTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_types_the_host_compresses_are_gzipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            site = Path(d)
+            (site / "index.html").write_text("<p>page</p>" * 50, encoding="utf-8")
+            (site / "logo.png").write_bytes(b"png" * 50)
+            server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", 0), lambda *a, **k: serve.Handler(*a, directory=str(site), **k))
+            server.log_message = lambda *a: None
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{server.server_address[1]}"
+                with mock.patch.object(serve, "SITE", site):
+                    def get(path, accept):
+                        req = urllib.request.Request(base + path, headers={"Accept-Encoding": accept} if accept else {})
+                        with urllib.request.urlopen(req) as r:
+                            return r.headers, r.read()
+                    headers, body = get("/explore", "gzip, deflate, br")
+                    self.assertEqual(headers["Content-Encoding"], "gzip")
+                    self.assertEqual(headers["Vary"], "Accept-Encoding")
+                    self.assertEqual(headers["Content-Security-Policy"], serve.host_csp())
+                    self.assertEqual(gzip.decompress(body).decode(), "<p>page</p>" * 50)
+                    headers, body = get("/explore", None)  # not asked for: sent as it is
+                    self.assertIsNone(headers["Content-Encoding"])
+                    self.assertEqual(body.decode(), "<p>page</p>" * 50)
+                    headers, body = get("/logo.png", "gzip")  # not a type the host compresses
+                    self.assertIsNone(headers["Content-Encoding"])
+                    self.assertEqual(body, b"png" * 50)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_gzip_types_come_from_the_host(self):
+        self.assertIn("application/json", serve.host_gzip_types())
+        self.assertIn("text/javascript", serve.host_gzip_types())
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, ".htaccess")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("AddType application/json .json\n")
+            with self.assertRaises(Abort):
+                serve.host_gzip_types(path)
 
     def test_missing_csp_line_stops(self):
         with tempfile.TemporaryDirectory() as d:
