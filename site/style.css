@@ -175,7 +175,7 @@ a.chip:hover { border-color: var(--ink2); color: var(--ink); }
               border-color: currentColor; color: inherit; }
 .head .info:hover, .head .info[aria-expanded=true] { background: var(--sc-ink, var(--head-ink));
               border-color: var(--sc-ink, var(--head-ink)); color: var(--sc, var(--lemon)); }
-.sort-info { margin: -.6rem 0 1.1rem; }
+.info-panel.sort-info { margin: -.6rem 0 1.1rem; }  /* both classes: .info-panel below sets margin too */
 .sort-info .fresh { margin: 0; vertical-align: 1px; }
 .more-results { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .7rem;
                 font-size: .85rem; color: var(--ink3); }
