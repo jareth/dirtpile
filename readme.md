@@ -784,13 +784,13 @@ needed).
   (`drawCard`), so the page makes no data requests while drawing. Drawn images are kept
   in `data/cards/` between deploys (others deleted).
   - Speed: Edge takes about a second per screenshot however simple the page, so 6
-    browsers draw side by side (`WORKERS`; 12 didn't all start): about 0.33s a card, 45
-    minutes for every artist after a design change. They load the page one at a time,
+    browsers draw side by side (`WORKERS`; 12 didn't all start): about 0.25s a card: 32
+    minutes for all 7,774 (21 Dec), after a design change. They load the page one at a time,
     as the local server stalls when several load at once. A run that stops keeps what
     it drew.
   - Upload: only images the host lacks (one archive), before the artist pages; a list
     of the images in use goes up too, and the rest are deleted after the swap. About
-    30 KB each, 240 MB for every artist.
+    48 KB each, 375 MB for every artist (21 Dec).
   - `py cards.py <slug> ...` draws some to `data/cards/preview/` to look at.
   - `headless.py` holds the browser driver and local server, shared with the render
     tests, which also draw two fixture cards against baselines.

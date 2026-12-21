@@ -4,7 +4,7 @@ headless Edge or Chrome from site/cards/card.html (readme, Design: share cards).
 deploy.py calls draw(). Images are kept in data/cards/ between deploys, each named
 <slug>.<hash>.png, the hash covering what the card shows and the files that draw it, so
 only new or changed artists are drawn again (all of them after a design change: about
-45 minutes for 8,000), and the name changes whenever the image does (the host caches them
+about 30 minutes for 8,000), and the name changes whenever the image does (the host caches them
 for a year). Images no artist uses any more are deleted.
 """
 import base64
