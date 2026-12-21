@@ -13,6 +13,7 @@ from unittest import mock
 
 import deploy
 import serve
+import uncomment
 from tests import fixtures as fx
 from common import Abort
 
@@ -85,20 +86,25 @@ class AssembleTest(DeployCase):
         self.assertEqual(re.findall(r'"/js/(?![0-9a-f]{10}/)[^"]*"', page), [])  # every module URL moved
         modules = sorted(p.name for p in (self.w / "site" / "js").iterdir())
         self.assertEqual(sorted(p.name for p in (dist / names["js"]).iterdir()), modules)
-        for name in modules:
-            self.assertEqual((dist / names["js"] / name).read_bytes(), (self.w / "site" / "js" / name).read_bytes())
+        for name in modules:  # the modules as written, less their comments
+            source = (self.w / "site" / "js" / name).read_text(encoding="utf-8")
+            self.assertEqual((dist / names["js"] / name).read_text(encoding="utf-8"), uncomment.js(source))
+        published = [page, (dist / names["style.css"]).read_text(encoding="utf-8")]
+        published += [(dist / names["js"] / n).read_text(encoding="utf-8") for n in modules]
+        for text in published:  # no notes on the project's scripts reach the public site
+            self.assertNotRegex(text, r"<!--|/\*|\b\w+\.py\b")
         self.assertFalse((dist / "design").exists())  # mockups stay local
         self.assertFalse((dist / "cards" / "card.html").exists())  # so does the card page (site/cards/)
 
     def test_names_follow_content(self):
         _, first = self.assemble()
         with open(self.w / "site" / "style.css", "a", encoding="utf-8") as f:
-            f.write("\n/* changed */\n")
+            f.write("\n.changed { color: red; }\n")
         _, second = self.assemble()
         self.assertEqual(first["js"], second["js"])
         self.assertNotEqual(first["style.css"], second["style.css"])
         with open(self.w / "site" / "js" / "html.js", "a", encoding="utf-8") as f:  # any module
-            f.write("\n// changed\n")
+            f.write("\nexport const changed = 1;\n")
         _, third = self.assemble()
         self.assertNotEqual(second["js"], third["js"])
         self.assertEqual(second["style.css"], third["style.css"])

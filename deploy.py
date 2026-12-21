@@ -51,6 +51,7 @@ from pathlib import Path
 import cards
 import common
 import groups
+import uncomment
 from common import Abort
 
 ROOT = common.ROOT
@@ -341,7 +342,7 @@ def assemble():
     if DIST.is_dir():
         shutil.rmtree(DIST)
     (DIST / "data" / "build").mkdir(parents=True)
-    page = (SITE / "index.html").read_text(encoding="utf-8")
+    page = strip("index.html", uncomment.html, (SITE / "index.html").read_text(encoding="utf-8"))
     names = {}
     # Fonts first: style.css refers to them, so its hash covers theirs.
     fonts = SITE / "fonts"
@@ -353,7 +354,8 @@ def assemble():
             if font.suffix == ".woff2":
                 out = names[f"fonts/{font.name}"] = hashed(font.name, data)
             (DIST / "fonts" / out).write_bytes(data)
-    css = hash_font_urls((SITE / "style.css").read_bytes().decode("utf-8"), names).encode("utf-8")
+    css = strip("style.css", uncomment.css, (SITE / "style.css").read_bytes().decode("utf-8"))
+    css = hash_font_urls(css, names).encode("utf-8")
     names["style.css"] = hashed("style.css", css)
     (DIST / names["style.css"]).write_bytes(css)
     if page.count('"/style.css"') != 1:
@@ -388,10 +390,22 @@ def assemble():
     return version, names
 
 
+def strip(name, how, text):
+    """site/<name> less its comments (uncomment.py): they're notes on the project's own
+    scripts and setup, for whoever works on it, not for the public site."""
+    if name == "index.html" and re.search(r"<style|<script(?![^>]*\bsrc=)", text):
+        raise Abort("site/index.html has an inline script or style: uncomment.html would need to skip it")
+    try:
+        return how(text)
+    except ValueError as e:
+        raise Abort(f"site/{name}: can't strip comments: {e}") from None
+
+
 def copy_modules(page):
     """Copy site/js/ to dist/js/<hash>/, the hash covering every module, and point
     index.html's /js/ URLs there. Returns the folder (js/<hash>) and the page."""
-    modules = {p.name: p.read_bytes() for p in sorted((SITE / "js").iterdir(), key=str)}
+    modules = {p.name: strip(f"js/{p.name}", uncomment.js, p.read_bytes().decode("utf-8")).encode("utf-8")
+               for p in sorted((SITE / "js").iterdir(), key=str)}
     digest = hashlib.sha256(b"".join(n.encode() + b"\0" + d + b"\0" for n, d in modules.items())).hexdigest()[:10]
     if page.count('<script type="module" src="/js/main.js">') != 1:
         raise Abort('site/index.html should load "/js/main.js" as a module exactly once')

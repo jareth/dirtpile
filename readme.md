@@ -397,7 +397,7 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   failures vs. bugs, each recrawl trigger and saving one artist on their own),
   `test_build.py` (each build stage on its own, normalising, related artists, the site
   files, deterministic builds, links, an empty build, unreadable raw files),
-  `test_common.py` (the shared helpers), `test_deploy.py` (dist/ layout, the publishing and privacy
+  `test_common.py` (the shared helpers), `test_uncomment.py` (comment stripping), `test_deploy.py` (dist/ layout, the publishing and privacy
   guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
   `--dist`, the CSP, `.js` sent as JavaScript), `test_site_js.py` (modules preloaded,
   imports, HTML written only through `html.js`) and `test_report.py`.
@@ -779,6 +779,13 @@ needed).
   copy with a review (on the real data: a bio and a fan review quoting one another, and
   promo text two acts share with a review). Short reviews ("love it") aren't matched
   either, since they're ordinary words.
+- **No comments on the public site (added 22 Dec):** the comments in site/ name the
+  project's scripts and local setup (deploy.py, serve.py, build.py), which visitors have
+  no need to see. deploy.py strips them from index.html, style.css and the modules
+  (`uncomment.py`; nothing is renamed or minified, so the served code still reads
+  plainly) and hashes what it publishes. The JavaScript pass reads strings, templates and
+  regex literals as such, and stops the deploy on text it can't read. The load-error
+  message no longer tells visitors to run build.py; it says to reload.
 - **Test before publishing:** `py serve.py --dist` serves exactly what would be uploaded.
 - **Link previews (added 21 Dec):** Discord, Slack and the like read a page's HTML
   without running its script, so every shared link showed the site's own title.

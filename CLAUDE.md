@@ -33,9 +33,11 @@ the user's say-so.
   `main.js`); write HTML only with `html.js`'s escaping `html` template. Run `py serve.py` and open
   http://127.0.0.1:8765/ (it serves site/ and data/build/ like the host does).
 - `deploy.py`: assembles `dist/` (site with hashed file names, `hosting/` files, latest
-  build, a copy of the page per artist (`artist/<slug>.html`) and per place and style
+  build, all of it less comments, a copy of the page per artist (`artist/<slug>.html`) and per place and style
   (`pages/`) for link previews, each with its share card) and uploads it over SSH (`--upload --host user@host`). Never upload without
   the user asking: it publishes to the public site.
+- `uncomment.py`: strips comments from the site's HTML, CSS and JS at deploy (the public
+  site shows no notes on the project's scripts or setup).
 - `cards.py`: draws the share cards (link-preview images) at deploy, in headless Edge or
   Chrome from `site/cards/card.html`, cached in `data/cards/`; `py cards.py <slug>` (or
   `place:Brisbane`, `style:shoegaze`) draws some to `data/cards/preview/` to look at.

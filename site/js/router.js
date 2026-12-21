@@ -5,7 +5,7 @@ import { html, setHTML } from "./html.js";
 
 export const view = document.getElementById("view");  // where pages are drawn
 
-export const showError = e => setHTML(view, html`<div class="empty">Couldn't load the data: ${e.message}. Run <code>py build.py</code> and serve the project folder over http.</div>`);
+export const showError = e => setHTML(view, html`<div class="empty">Couldn't load the data: ${e.message}. Try reloading the page.</div>`);
 
 // Tab title for each page.
 export const setTitle = t => { document.title = t ? `${t} · Topsoil` : "Topsoil: new local music from triple j Unearthed"; };
