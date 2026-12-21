@@ -1,0 +1,31 @@
+/* Share card (card.html): 1200x630, always the light look. Sizes are large on purpose:
+   previews show the image at about a third of this. */
+html, body { margin: 0; background: #f3f3f0; color: #16151d; }
+.card { position: relative; width: 1200px; height: 630px; box-sizing: border-box; overflow: hidden;
+        display: flex; flex-direction: column; background: #f3f3f0; color: #16151d;
+        --markbg: #efeee9; --blend: multiply; --mark-opacity: 1; }
+.card .mark { flex: none; }
+
+/* The heading block, in the state colour; its cut corner is inside the image. */
+.block { display: flex; gap: 48px; align-items: center; padding: 48px 72px 44px 96px; background: var(--sc, #e9e04a);
+         color: var(--sc-ink, #16151d); clip-path: polygon(0 0, 100% 0, 100% calc(100% - 44px), calc(100% - 44px) 100%, 0 100%); }
+.name { margin: 0 0 8px; font: 500 100px/1 var(--display); letter-spacing: -.03em; overflow-wrap: anywhere;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.where { font-size: 38px; line-height: 1.25; color: color-mix(in srgb, currentColor 85%, transparent); }
+
+/* Style: as on the artist page. Each row is one chip tall, so wrapped chips are hidden whole. */
+.style { padding: 34px 72px 0 96px; }
+.label { font-size: 26px; color: #6a6973; margin-bottom: 12px; }
+.chips { display: flex; flex-wrap: wrap; gap: 20px 12px; height: 44px; overflow: hidden; margin-bottom: 20px; }
+.chip { margin: 0; padding: 3px 16px; height: 44px; box-sizing: border-box; font-size: 28px; line-height: 36px;
+        border: 1.5px solid #dcdcd6; background: #fff; color: #55545e; }
+.chip.genre { border-color: #16151d; color: #16151d; background: transparent; }
+.chip .gicon { width: 24px; height: 24px; margin-right: 10px; vertical-align: -3px; }
+.chip.inferred { border-style: dashed; background: transparent; }
+
+.foot { margin-top: auto; padding: 0 72px 44px 96px; display: flex; justify-content: space-between;
+        align-items: baseline; gap: 40px; }
+.brand { display: flex; align-items: center; gap: 12px; font: 500 40px/1 var(--display); letter-spacing: -.01em; }
+.brand .logo { width: 32px; height: 32px; background: #ff6a4d; clip-path: polygon(0 0, 100% 0, 100% 40%, 40% 100%, 0 100%); }
+.sounds { min-width: 0; font-size: 34px; line-height: 1.3; color: #55545e; white-space: nowrap; overflow: hidden;
+          text-overflow: ellipsis; }

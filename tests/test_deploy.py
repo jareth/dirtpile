@@ -43,13 +43,26 @@ class DeployCase(unittest.TestCase):
         shutil.copytree(self.built, w / "build")
         shutil.copytree(self.root / "data" / "raw", w / "raw")
         patches = {"SITE": w / "site", "HOSTING": w / "hosting", "BUILD": w / "build", "DIST": w / "dist",
-                   "RAW": w / "raw"}
+                   "RAW": w / "raw", "CARD_CACHE": w / "cards"}
         for name, path in patches.items():
             p = mock.patch.object(deploy, name, path)
             p.start()
             self.addCleanup(p.stop)
+        # Drawing the cards needs a browser (cards.py; tests/test_cards.py and the render
+        # tests cover it): here each card is a placeholder named as cards.py names them.
+        p = mock.patch.object(deploy.cards, "draw", side_effect=self.fake_draw)
+        self.draw = p.start()
+        self.addCleanup(p.stop)
         self.w = w
         self.version = json.loads((w / "build" / "home.json").read_text(encoding="utf-8"))["version"]
+
+    @staticmethod
+    def fake_draw(build, version, slugs_ok, cache, site):
+        names = {slug: name for slug, (name, _) in deploy.cards.plan(build, version, slugs_ok, site).items()}
+        Path(cache).mkdir(parents=True, exist_ok=True)
+        for name in names.values():
+            (Path(cache) / name).write_bytes(b"png")
+        return names
 
     def assemble(self):
         with contextlib.redirect_stdout(io.StringIO()):
@@ -74,6 +87,7 @@ class AssembleTest(DeployCase):
         for name in modules:
             self.assertEqual((dist / names["js"] / name).read_bytes(), (self.w / "site" / "js" / name).read_bytes())
         self.assertFalse((dist / "design").exists())  # mockups stay local
+        self.assertFalse((dist / "cards" / "card.html").exists())  # so does the card page (site/cards/)
 
     def test_names_follow_content(self):
         _, first = self.assemble()
@@ -126,24 +140,41 @@ class AssembleTest(DeployCase):
         self.assertIn(f'<meta property="og:url" content="{deploy.SITE_URL}/artist/moss-arcade">', page)
         self.assertIn(f'<link rel="canonical" href="{deploy.SITE_URL}/artist/moss-arcade">', page)
         self.assertIn('content="Indie / Rock artist from Brisbane, QLD.', page)
-        self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/share.png">', page)
-        # Otherwise the same page: same code, same styles.
+        card = names["cards"]["moss-arcade"]
+        self.assertRegex(card, r"^moss-arcade\.[0-9a-f]{10}\.png$")
+        self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/cards/{card}">', page)
+        self.assertIn('<meta property="og:image:alt" content="Moss Arcade on Topsoil">', page)
+        self.assertEqual(sorted(p.name for p in (dist / "cards").iterdir()), sorted(names["cards"].values()))
+        # The site's own page keeps the Topsoil card.
         index = (dist / "index.html").read_text(encoding="utf-8")
-        strip = lambda t: re.sub(r"<title>.*?</title>|<meta (name|property)=\"(description|og:\w+)\"[^>]*>|"
+        self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/share.png">', index)
+        # Otherwise the same page: same code, same styles.
+        strip = lambda t: re.sub(r"<title>.*?</title>|<meta (name|property)=\"(description|og:[\w:]+)\"[^>]*>|"
                                  r"<link rel=\"canonical\"[^>]*>", "", t)
         self.assertEqual(strip(page).split(), strip(index).split())
 
     def test_artist_page_text_is_escaped(self):
         self.assertEqual(deploy.share_page(
             '<title>x</title><meta name="description" content="x"><meta property="og:title" content="x">'
-            '<meta property="og:description" content="x">',
-            '<b>"Q" & A</b> · Topsoil', 'say "hi" <now>', "https://e.test/artist/q"),
+            '<meta property="og:description" content="x"><meta property="og:image" content="x">'
+            '<meta property="og:image:alt" content="x">',
+            '<b>"Q" & A</b> · Topsoil', 'say "hi" <now>', "https://e.test/artist/q",
+            "https://e.test/cards/q.png", '"Q" on Topsoil'),
             '<title>&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Topsoil</title>'
             '<meta name="description" content="say &quot;hi&quot; &lt;now&gt;">'
             '<meta property="og:title" content="&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Topsoil">'
             '<meta property="og:description" content="say &quot;hi&quot; &lt;now&gt;">\n'
             '<meta property="og:url" content="https://e.test/artist/q">\n'
-            '<link rel="canonical" href="https://e.test/artist/q">')
+            '<link rel="canonical" href="https://e.test/artist/q">'
+            '<meta property="og:image" content="https://e.test/cards/q.png">'
+            '<meta property="og:image:alt" content="&quot;Q&quot; on Topsoil">')
+
+    def test_cards_are_drawn_for_plain_slugs_from_this_build(self):
+        version, _ = self.assemble()
+        args, kw = self.draw.call_args
+        self.assertEqual(args[:2], (self.w / "build", version))
+        self.assertTrue(args[2]("-fig") and not args[2]("../x"))  # deploy.SLUG_RE
+        self.assertEqual((kw["cache"], kw["site"]), (self.w / "cards", self.w / "site"))
 
     def test_index_without_a_preview_tag_stops(self):
         page = self.w / "site" / "index.html"
@@ -373,9 +404,13 @@ class Recorder:
         self.cmds = []
         self.have = have
 
+    answer = None  # cmd -> captured output, if set
+
     def __call__(self, cmd, capture_output=False, text=False):
         self.cmds.append(cmd)
         out = ("have" if self.have else "need") + "\n" if capture_output else ""
+        if capture_output and self.answer:
+            out = self.answer(cmd)
         return mock.Mock(returncode=0, stdout=out, stderr="")
 
 
@@ -413,6 +448,15 @@ class UploadTest(DeployCase):
         self.assertLess(modules, pages)  # the artist pages load this deploy's code
         self.assertLess(pages, unpack)
         self.assertLess(unpack, swap)
+        manifest = idx(r"scp -q .*cards\.txt user@host:public_html/site/cards\.txt\.part$")
+        new_cards = idx(r"scp -q .*cards\.tar user@host:public_html/site/cards\.tar\.part$")
+        self.assertIn("tar -xf public_html/site/cards.tar.part -C public_html/site/cards", flat[new_cards + 1])
+        self.assertLess(manifest, swap)
+        self.assertLess(new_cards, pages)  # an artist page never points at an image not there yet
+        prune = "(cd public_html/site/cards && ls | grep -vxF -f ../cards.txt.part | xargs -r rm -f --)"
+        self.assertIn(prune, flat[swap])
+        self.assertLess(flat[swap].index("mv public_html/site/artist.part public_html/site/artist"),
+                        flat[swap].index(prune))
         steps = flat[swap].split(" && ")
         self.assertLess(steps.index("mv public_html/site/index.html.part public_html/site/index.html"),
                         steps.index("mv public_html/site/artist.part public_html/site/artist"))
@@ -457,6 +501,23 @@ class UploadTest(DeployCase):
         old = next(p for p in steps if "rm -rf {}" in p)
         self.assertEqual(old, f"find public_html/site/js -mindepth 1 -maxdepth 1 -type d "
                               f"! -name {names['js'][3:]} -mtime +7 -exec rm -rf {{}} +")
+
+    def test_only_cards_the_host_lacks_are_uploaded(self):
+        _, names = self.assemble()
+        have = sorted(names["cards"].values())[:-2]
+        rec = Recorder()
+        rec.answer = lambda cmd: "\n".join(have) + "\n" if cmd[-1].endswith("ls public_html/site/cards") else "need\n"
+        with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
+                mock.patch.object(deploy.subprocess, "run", rec), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(deploy.tarfile, "open", wraps=deploy.tarfile.open) as tar_open:
+            sent = []
+            real_add = deploy.tarfile.TarFile.add
+            with mock.patch.object(deploy.tarfile.TarFile, "add",
+                                   lambda self, path, arcname=None, **k: (sent.append((Path(self.name).name, arcname)),
+                                                                          real_add(self, path, arcname=arcname, **k))):
+                deploy.upload("user@host", "public_html/site", self.version, names)
+        self.assertTrue(tar_open.called)
+        self.assertEqual(sorted(a for t, a in sent if t == "cards.tar"), sorted(names["cards"].values())[-2:])
 
     def test_existing_data_folder_is_not_reuploaded(self):
         cmds, version, _ = self.upload(have=True)

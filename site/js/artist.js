@@ -3,7 +3,7 @@
 import { loadDetails, site, stubName, UNEARTHED } from "./data.js";
 import { relatedCard } from "./cards.js";
 import { html, join, setHTML } from "./html.js";
-import { genreMark } from "./marks.js";
+import { genreIcon, genreMark } from "./marks.js";
 import { ago, placeLink } from "./model.js";
 import { setTitle, showError, view } from "./router.js";
 
@@ -70,7 +70,7 @@ export async function renderArtist(slug, current) {
     <div class="two artist-info">
       <div>
         <h2>Style</h2>
-        <div>${a.genres.map(g => html`<a class="chip genre" href="/explore?style=${encodeURIComponent(g.toLowerCase())}">${g}</a>`)}${a.tags.map(t => styleLink(t))}</div>
+        <div>${a.genres.map(g => html`<a class="chip genre" href="/explore?style=${encodeURIComponent(g.toLowerCase())}">${genreIcon(a, g)}${g}</a>`)}${a.tags.map(t => styleLink(t))}</div>
         ${a.inferred.length ? html`<div class="derived">${a.inferred.slice(0, 6).map(i => html`<a class="chip inferred" href="/explore?style=${encodeURIComponent(i.term)}" title="via ${i.via}">${i.term}</a>`)}<button type="button" class="info" aria-expanded="false" aria-controls="derived-info" aria-label="How the dashed styles are worked out">i</button></div>
         <div id="derived-info" class="info-panel" hidden>
           <p>The dashed styles come from who the artist says they sound like. Other Unearthed artists name the same acts in their Sounds Like, and tag themselves with styles. When enough of the artists naming an act share a style, that style is suggested for everyone who names it.</p>

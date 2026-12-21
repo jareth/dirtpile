@@ -65,6 +65,16 @@ function markColours(a) {
 // The colour of the mark's first shape (a card's cut corner takes it).
 export const markColour = a => a.genres.some(g => GENRE_MARK[g]) ? markColours(a)[0] : "var(--ink3)";
 
+// A genre's shape on its own, upright and centred, in the colour it has in the artist's
+// mark: the icon at the start of a genre chip, so the chips explain the mark.
+export function genreIcon(a, genre) {
+  const i = a.genres.indexOf(genre), kind = GENRE_MARK[genre] || "circle";
+  const fill = GENRE_MARK[genre] && i >= 0 ? markColours(a)[i] : "var(--ink3)";
+  const s = kind === "half" ? 96 : 84, mid = (100 - s) / 2;
+  const [x, y] = { half: [mid, 50 - s / 4], square: [50 - .4 * s, 50 - .4 * s], bars: [50 - .46 * s, mid] }[kind] || [mid, mid];
+  return html`<svg class="gicon" viewBox="0 0 100 100" aria-hidden="true">${markShape(kind, x, y, s, 0, fill)}</svg>`;
+}
+
 // a: an artist (slug, genres, tags). Shapes by genre, colours by tag, layout by slug.
 export function genreMark(a, size = 52) {
   const rand = seeded(hash32(a.slug)), colours = markColours(a);

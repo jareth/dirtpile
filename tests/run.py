@@ -32,11 +32,11 @@ STAMP = ROOT / "tests" / ".last-pass.json"
 
 # What each suite depends on: folders (walked) and files, relative to the project.
 UNIT = ["common.py", "fetch.py", "page_data.py", "history.py", "crawl.py", "build.py", "deploy.py", "serve.py",
-        "report.py", "hosting", "site/index.html", "site/js", "site/style.css",
-        "tests"]
-RENDER = ["common.py", "build.py", "serve.py", "history.py", "fetch.py", "page_data.py", "site/index.html",
-          "site/js", "site/style.css", "tests/render.py", "tests/fixtures.py", "tests/site_logic.py",
-          "tests/render/baseline"]
+        "report.py", "cards.py", "headless.py", "tools", "hosting", "site/index.html", "site/js",
+        "site/style.css", "site/cards", "tests"]
+RENDER = ["common.py", "build.py", "serve.py", "history.py", "fetch.py", "page_data.py", "cards.py",
+          "headless.py", "site/index.html", "site/js", "site/style.css", "site/cards", "tests/render.py",
+          "tests/fixtures.py", "tests/site_logic.py", "tests/render/baseline"]
 LINT = [p for p in UNIT if not p.startswith(("hosting", "site/"))] + ["pyproject.toml"]
 COMMANDS = {"unit": ["-m", "unittest", "discover", "-s", "tests", "-t", "."],
             "render": ["tests/render.py"],

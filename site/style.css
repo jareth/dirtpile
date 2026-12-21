@@ -123,6 +123,9 @@ footer .links { display: flex; flex-wrap: wrap; gap: .3rem 1.2rem; }
         font-size: .82rem; color: var(--ink2); text-decoration: none; background: var(--tile); }
 a.chip:hover { border-color: var(--ink2); color: var(--ink); }
 .chip.genre { border-color: var(--ink3); color: var(--ink); }
+/* A genre chip starts with the genre's shape, in its colour in the mark (marks.js, genreIcon). */
+.gicon { width: .85em; height: .85em; margin-right: .35em; vertical-align: -.08em; }
+.gicon .s { opacity: var(--mark-opacity); }
 .chip.inferred { border-style: dashed; background: transparent; }
 .chip .n { color: var(--ink3); font-size: .9em; }
 .chip button { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 0 0 .35rem; font: inherit; }

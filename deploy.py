@@ -18,16 +18,19 @@ What dist/ holds:
   fonts/               site/fonts/: each .woff2 named by a hash of its contents too
                        (style.css's /fonts/ URLs rewritten to match), licences as they are
   .htaccess, robots.txt  from hosting/
-  share.png            site/share.png, the link-preview image (tools/share_card.py)
+  share.png            site/share.png, the site's link-preview image (tools/share_card.py)
   artist/<slug>.html   index.html again for each artist, with that artist's title,
-                       description and URL for link previews (.htaccess serves it for
+                       description, URL and preview image (.htaccess serves it for
                        /artist/<slug>; the page itself is the same)
+  cards/<slug>.<hash>.png  each artist's preview image, drawn by cards.py (a headless
+                       browser) and kept in data/cards/ so only changed ones are redrawn
   data/build/home.json and data/build/<version>/   the latest build (py build.py)
 
 Upload order, so a visitor never sees a half-published site: the new data folder
-(uploaded under a temporary name, then renamed), the hashed files, the artist pages
-(one archive, unpacked beside the live folder), home.json, then index.html and the
-artist folder swapped in. Afterwards the host keeps the newest two data folders (as build.py does
+(uploaded under a temporary name, then renamed), the hashed files, the preview images
+the host doesn't have yet, the artist pages (one archive, unpacked beside the live
+folder), home.json, then index.html and the artist folder swapped in. Images no artist
+page uses any more are deleted after the swap. Afterwards the host keeps the newest two data folders (as build.py does
 locally) and drops hashed files (fonts included) more than a week old.
 """
 import argparse
@@ -43,6 +46,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+import cards
 import common
 from common import Abort
 
@@ -51,6 +55,7 @@ SITE = ROOT / "site"
 BUILD = ROOT / "data" / "build"
 RAW = common.RAW
 HOSTING = ROOT / "hosting"
+CARD_CACHE = cards.CACHE
 DIST = ROOT / "dist"
 DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
 SITE_URL = "https://topsoil.vanbone.com"  # for the artist pages' og:url and canonical link
@@ -219,9 +224,10 @@ def check_privacy(version, raw=None):
 # ---------------------------------------------------------------- artist pages for link previews
 # Link previews (Discord, Slack, iMessage) read the HTML without running the site's
 # script, so every page would show the site's own title. Each artist gets a copy of
-# index.html with its own title, description and URL; the image stays the Topsoil card
-# (artwork is never rehosted). Only what the artist page shows goes in: no review text,
-# and nothing dated, since previews are cached for weeks.
+# index.html with its own title, description, URL and preview image (cards.py: a card
+# drawn from what the artist page shows; artwork is never rehosted). Only what the
+# artist page shows goes in: no review text, and nothing dated, since previews are
+# cached for weeks.
 
 def describe(artist, sounds_like):
     """An artist's link-preview description: genres, place, tags, Sounds Like."""
@@ -247,13 +253,17 @@ HEAD_TAGS = {
     "description": re.compile(r'<meta name="description" content="[^"]*">'),
     "og:title": re.compile(r'<meta property="og:title" content="[^"]*">'),
     "og:description": re.compile(r'<meta property="og:description" content="[^"]*">'),
+    "og:image": re.compile(r'<meta property="og:image" content="[^"]*">'),
+    "og:image:alt": re.compile(r'<meta property="og:image:alt" content="[^"]*">'),
 }
 
 
-def share_page(page, title, description, url):
+def share_page(page, title, description, url, image, image_alt):
     """index.html with its title and preview tags for one page, plus its URL."""
-    t, d, u = (html.escape(s, quote=True) for s in (title, description, url))
+    t, d, u, i, ia = (html.escape(s, quote=True) for s in (title, description, url, image, image_alt))
     new = {"title": f"<title>{t}</title>",
+           "og:image": f'<meta property="og:image" content="{i}">',
+           "og:image:alt": f'<meta property="og:image:alt" content="{ia}">',
            "description": f'<meta name="description" content="{d}">',
            "og:title": f'<meta property="og:title" content="{t}">',
            "og:description": f'<meta property="og:description" content="{d}">\n'
@@ -265,8 +275,9 @@ def share_page(page, title, description, url):
     return page
 
 
-def write_artist_pages(page, version):
-    """dist/artist/<slug>.html for every artist with a plain slug. Returns how many."""
+def write_artist_pages(page, version, card_names):
+    """dist/artist/<slug>.html for every artist with a plain slug, each with its card
+    (card_names: slug -> image in dist/cards/). Returns how many."""
     folder = BUILD / version
     core = json.loads((folder / "core.json").read_text(encoding="utf-8"))
     details = {}
@@ -280,7 +291,8 @@ def write_artist_pages(page, version):
         if not (isinstance(a["slug"], str) and SLUG_RE.fullmatch(a["slug"])):
             continue
         sounds = (details.get(a["slug"]) or {}).get("soundsLike") or []
-        text = share_page(page, f"{a['name']} · Topsoil", describe(a, sounds), f"{SITE_URL}/artist/{a['slug']}")
+        text = share_page(page, f"{a['name']} · Topsoil", describe(a, sounds), f"{SITE_URL}/artist/{a['slug']}",
+                          f"{SITE_URL}/cards/{card_names[a['slug']]}", f"{a['name']} on Topsoil")
         with open(out / f"{a['slug']}.html", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         n += 1
@@ -319,7 +331,11 @@ def assemble():
     names["js"], page = copy_modules(page)
     with open(DIST / "index.html", "w", encoding="utf-8", newline="\n") as f:
         f.write(page)
-    names["artist pages"] = write_artist_pages(page, version)
+    names["cards"] = cards.draw(BUILD, version, SLUG_RE.fullmatch, cache=CARD_CACHE, site=SITE)
+    (DIST / "cards").mkdir()
+    for card in names["cards"].values():
+        shutil.copy2(Path(CARD_CACHE) / card, DIST / "cards" / card)
+    names["artist pages"] = write_artist_pages(page, version, names["cards"])
     if not (SITE / "share.png").is_file():
         raise Abort("site/share.png is missing: run py tools/share_card.py")
     shutil.copy2(SITE / "share.png", DIST)
@@ -410,6 +426,26 @@ def upload(host, remote, version, names):
     if (DIST / "fonts").is_dir():
         run([scp, "-r", "-q", str(DIST / "fonts"), f"{host}:{remote}/"])
         run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/fonts"])
+    # Preview images: named by their content, so only those the host lacks go up, as one
+    # archive straight into the live folder (new names, so nothing live changes). The list
+    # of every image in use goes up too; the rest are deleted after the swap below.
+    in_use = sorted(set(names["cards"].values()))
+    have = set(run([ssh, host, f"mkdir -p {remote}/cards && ls {remote}/cards"], capture=True).split())
+    new = [n for n in in_use if n not in have]
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / "cards.txt"
+        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(n + "\n" for n in in_use))
+        run([scp, "-q", str(manifest), f"{host}:{remote}/cards.txt.part"])
+        if new:
+            print(f"uploading {len(new)} preview images ({len(in_use) - len(new)} already there)")
+            archive = Path(tmp) / "cards.tar"
+            with tarfile.open(archive, "w") as tar:
+                for n in new:
+                    tar.add(DIST / "cards" / n, arcname=n)
+            run([scp, "-q", str(archive), f"{host}:{remote}/cards.tar.part"])
+            run([ssh, host, f"tar -xf {remote}/cards.tar.part -C {remote}/cards && rm {remote}/cards.tar.part && "
+                            f"chmod -R u=rwX,go=rX {remote}/cards"])
     # Artist pages: one archive (thousands of files one by one over scp is slow), unpacked
     # into artist.part beside the live folder, swapped in with index.html below.
     with tempfile.TemporaryDirectory() as tmp:
@@ -434,6 +470,9 @@ def upload(host, remote, version, names):
         # gets index.html (the generic preview), never an error.
         f"rm -rf {remote}/artist.old && (test ! -d {remote}/artist || mv {remote}/artist {remote}/artist.old) && "
         f"mv {remote}/artist.part {remote}/artist && rm -rf {remote}/artist.old",
+        # Preview images no artist page uses now ("--": some slugs start with "-").
+        f"(cd {remote}/cards && ls | grep -vxF -f ../cards.txt.part | xargs -r rm -f --)",
+        f"rm {remote}/cards.txt.part",
         # Newest two data folders stay (a page open during a deploy keeps working).
         f"cd {data} && (ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -{KEEP_VERSIONS} | xargs -r rm -rf)",
         # app.*.js: the single script before the modules (Dec 2026).

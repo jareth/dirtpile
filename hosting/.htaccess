@@ -30,6 +30,10 @@ DirectoryIndex index.html
   <FilesMatch "\.(js|css|woff2)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
+  # Preview images (cards/<slug>.<hash>.png) are named by their content too.
+  <If "%{REQUEST_URI} =~ m#^/cards/#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
   <If "%{REQUEST_URI} =~ m#^/data/build/\d{8}T\d{6}/#">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </If>

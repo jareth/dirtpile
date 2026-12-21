@@ -9,6 +9,8 @@ light and dark mode, screenshotted and compared with approved baselines.
     py tests/render.py --coverage      also record which parts of site/js/ ran, in
                                        tests/render/output/js-coverage.html
 
+Two artists' share cards (cards.py) are drawn and compared the same way (--only card).
+
 Each screen is also checked, whatever the baseline says:
   - no JavaScript errors, failed requests or console errors
   - nothing wider than the viewport (no sideways scrolling)
@@ -33,18 +35,11 @@ import argparse
 import base64
 import contextlib
 import html
-import http.server
 import io
 import json
-import os
 import shutil
-import socket
-import struct
-import subprocess
 import sys
 import tempfile
-import threading
-import time
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -55,7 +50,8 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 
 import build  # noqa: E402
-import serve  # noqa: E402
+import cards  # noqa: E402
+from headless import browser, site_server, wait_for  # noqa: E402
 from tests import fixtures  # noqa: E402
 from tests import site_logic  # noqa: E402
 
@@ -83,6 +79,9 @@ SCREENS = {
                                            "document.querySelector('#view .empty').textContent.includes('Unsaved Act')",
                     None),
 }
+
+# Share cards (cards.py), drawn as deploy draws them and compared like the screens.
+CARD_SLUGS = ("moss-arcade", "the-extraordinarily-long-named-collective")
 
 # Applied before each page loads: no transitions or caret blink, and no trail carried over
 # from the screen before (the artist page shows the artists visited this session).
@@ -212,200 +211,7 @@ def app_js(dt, expression):
     return dt.js(f"(async () => {{ {APP_IMPORT} return ({expression}); }})()", await_promise=True)
 
 
-# ---------------------------------------------------------------- WebSocket + DevTools
-
-class DevTools:
-    """A minimal WebSocket client for the Chrome DevTools protocol (text frames only)."""
-
-    def __init__(self, ws_url):
-        host, _, path = ws_url[len("ws://"):].partition("/")
-        h, _, p = host.partition(":")
-        self.sock = socket.create_connection((h, int(p)), timeout=60)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall((f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
-                           f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
-                           f"Sec-WebSocket-Version: 13\r\n\r\n").encode())
-        head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("DevTools closed the connection")
-            head += chunk
-        if b" 101 " not in head.split(b"\r\n", 1)[0]:
-            raise ConnectionError(head.decode(errors="replace"))
-        self.buf = head.split(b"\r\n\r\n", 1)[1]
-        self.next_id = 0
-        self.events = []
-
-    def _read(self, n):
-        while len(self.buf) < n:
-            chunk = self.sock.recv(1 << 20)
-            if not chunk:
-                raise ConnectionError("DevTools closed the connection")
-            self.buf += chunk
-        out, self.buf = self.buf[:n], self.buf[n:]
-        return out
-
-    def _send(self, text):
-        data = text.encode()
-        head = bytes([0x81])
-        n = len(data)
-        if n < 126:
-            head += bytes([0x80 | n])
-        elif n < 1 << 16:
-            head += bytes([0x80 | 126]) + struct.pack(">H", n)
-        else:
-            head += bytes([0x80 | 127]) + struct.pack(">Q", n)
-        mask = os.urandom(4)
-        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
-
-    def _recv(self):
-        parts = []
-        while True:
-            b0, b1 = self._read(2)
-            n = b1 & 0x7F
-            if n == 126:
-                n = struct.unpack(">H", self._read(2))[0]
-            elif n == 127:
-                n = struct.unpack(">Q", self._read(8))[0]
-            payload = self._read(n)
-            op = b0 & 0x0F
-            if op == 8:
-                raise ConnectionError("DevTools closed the connection")
-            if op in (0, 1):
-                parts.append(payload)
-                if b0 & 0x80:
-                    return json.loads(b"".join(parts))
-
-    def call(self, method, **params):
-        self.next_id += 1
-        my_id = self.next_id
-        self._send(json.dumps({"id": my_id, "method": method, "params": params}))
-        while True:
-            msg = self._recv()
-            if msg.get("id") == my_id:
-                if "error" in msg:
-                    raise RuntimeError(f"{method}: {msg['error']}")
-                return msg.get("result", {})
-            if "method" in msg:
-                self.events.append(msg)
-
-    def pump(self, seconds):
-        """Collect events for a while (no command pending)."""
-        self.sock.settimeout(seconds)
-        try:
-            while True:
-                self.events.append(self._recv())
-        except (socket.timeout, TimeoutError):
-            pass
-        finally:
-            self.sock.settimeout(60)
-
-    def js(self, expression, await_promise=False):
-        r = self.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=await_promise)
-        if "exceptionDetails" in r:
-            raise RuntimeError(f"{expression[:60]}: {r['exceptionDetails'].get('text')} "
-                               f"{(r['exceptionDetails'].get('exception') or {}).get('description', '')}")
-        return r["result"].get("value")
-
-
-def find_browser():
-    candidates = [os.environ.get("TOPSOIL_BROWSER"),
-                  r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                  r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-                  r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                  shutil.which("msedge"), shutil.which("google-chrome"), shutil.which("chromium"),
-                  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
-    for c in candidates:
-        if c and Path(c).is_file():
-            return c
-    sys.exit("No Edge or Chrome found; set TOPSOIL_BROWSER to a Chromium-based browser.")
-
-
-@contextlib.contextmanager
-def browser():
-    profile = tempfile.mkdtemp(prefix="topsoil-render-")
-    proc = subprocess.Popen([find_browser(), "--headless=new", "--remote-debugging-port=0",
-                             f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
-                             "--disable-extensions", "--disable-sync", "--hide-scrollbars", "--mute-audio",
-                             "--force-color-profile=srgb", "--disable-background-networking",
-                             "--disable-features=Translate,msEdgeSidebarV2,msUndersideButton",
-                             "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        port_file = Path(profile) / "DevToolsActivePort"
-        for _ in range(200):
-            try:
-                if port_file.read_text().strip():
-                    break
-            except OSError:  # not there yet, or (Windows) still being written
-                pass
-            time.sleep(0.1)
-        else:
-            sys.exit("The browser didn't start its DevTools server.")
-        port = open(port_file).read().split()[0]
-        for _ in range(50):
-            pages = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list"))
-            pages = [p for p in pages if p.get("type") == "page"]
-            if pages:
-                break
-            time.sleep(0.1)
-        dt = DevTools(pages[0]["webSocketDebuggerUrl"])
-        yield dt
-    finally:
-        proc.kill()
-        proc.wait()
-        shutil.rmtree(profile, ignore_errors=True)
-
-
-# ---------------------------------------------------------------- site server
-
-@contextlib.contextmanager
-def site_server(data_dir):
-    """serve.py's handler, with the data folder pointed at data_dir/ (holding build/)."""
-    old = serve.DATA
-    serve.DATA = Path(data_dir)
-
-    class Quiet(serve.Handler):
-        def log_message(self, *a):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
-                                             lambda *a, **k: Quiet(*a, directory=serve.SITE, **k))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}"
-    finally:
-        server.shutdown()
-        serve.DATA = old
-
-
 # ---------------------------------------------------------------- one screen
-
-def wait_for(dt, condition, timeout=45):
-    """Wait until `condition` (JS) is true and the network has been idle for a moment."""
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        dt.pump(0.25)
-        if not inflight(dt) and dt.js(f"!!({condition})"):
-            dt.js("document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => "
-                  "requestAnimationFrame(r))))", await_promise=True)
-            dt.pump(0.2)
-            if not inflight(dt):
-                return True
-    return False
-
-
-def inflight(dt):
-    pending = set()
-    for e in dt.events:
-        m, p = e.get("method"), e.get("params", {})
-        if m == "Network.requestWillBeSent":
-            pending.add(p["requestId"])
-        elif m in ("Network.loadingFinished", "Network.loadingFailed"):
-            pending.discard(p["requestId"])
-    return len(pending)
-
 
 def problems_in_events(events):
     """Errors seen while a screen loaded. A request that failed and then succeeded on a
@@ -944,7 +750,8 @@ def main():
 
         jobs = [(f"{s}-{v}-{c}", s, v, c) for s in screens for v in VIEWPORTS for c in SCHEMES
                 if not args.only or args.only in s]
-        if not jobs:
+        draw_cards = not args.real and (not args.only or args.only in "card")
+        if not jobs and not draw_cards:
             sys.exit(f"No screens match --only {args.only}: {', '.join(screens)}")
         results, shots = [], {}
         for name, screen, viewport, scheme in jobs:
@@ -954,6 +761,17 @@ def main():
             (OUTPUT / (name + ".png")).write_bytes(png)
             results.append({"name": name, "notes": notes, "ok": not notes})
             print(f"{'ok  ' if not notes else 'FAIL'} {name}" + "".join(f"\n       {n}" for n in notes), flush=True)
+
+        if draw_cards:
+            version = json.loads((data_dir / "build" / "home.json").read_text(encoding="utf-8"))["version"]
+            planned = cards.plan(data_dir / "build", version, lambda s: s in CARD_SLUGS)
+            cards.draw_missing(data_dir, [(f"card-{s}.png", planned[s][1]) for s in CARD_SLUGS], OUTPUT,
+                               lambda m: None, len(CARD_SLUGS))
+            for s in CARD_SLUGS:
+                name = f"card-{s}"
+                shots[name] = (OUTPUT / (name + ".png")).read_bytes()
+                results.append({"name": name, "notes": [], "ok": True})
+                print(f"ok   {name}", flush=True)
 
         # The shard hash must match between Python and JavaScript, or artist pages load
         # the wrong detail file.

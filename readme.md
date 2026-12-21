@@ -558,6 +558,22 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
   artist trail in sessionStorage, plus the host's server logs), no warranty with the
   Australian Consumer Law carve-out. The footer links to it and to the maker's portfolio
   ("Made by Jareth", https://jareth.vanbone.com). Not legal advice; reviewed by the user.
+- **Share cards (decided 21 Dec):** an artist's link-preview image is the artist page in
+  miniature: the heading block across the top in the state colour (cut corner at its
+  bottom right, inside the image; never at the image's own corner, which looked broken
+  inside a preview's rounded box), the genre mark at 170px beside the name and place,
+  then the Style section (genre chips, own tags, dashed Sounds Like styles, one row each,
+  chips that don't fit dropped whole), then the logo and "Sounds like" along the bottom.
+  The name takes the largest size that fits on one line (100 or 84px), else two lines
+  at 66px, so the block is never taller than that. Text is large: previews show the
+  image at about a third of its size. Rejected (mockups 21 Dec): the mark as the hero
+  with a white tab behind the logo; the whole card in the state colour (too bold on
+  some colours); the site page with a state band (good balance, too little colour);
+  a poster with the mark on a colour panel (uneven, cluttered on the left).
+- **Genre icons (21 Dec):** each genre chip, on the artist page and on share cards,
+  starts with the genre's shape in the colour it has in the artist's mark
+  (`genreIcon` in `marks.js`; grey circle for a genre without a shape), so the chips
+  explain the mark.
 - **Home intro wording (21 Dec):** "then explore artists like them", not "follow related
   artists", which read like a follow feature.
 - Still to decide: hosting.
@@ -753,11 +769,31 @@ needed).
   when it exists (plain slugs only, `[a-z0-9-]+`, as deploy.py's `SLUG_RE`), and
   index.html otherwise; serve.py `--dist` does the same. They go up as one tar archive,
   unpacked into `artist.part` and swapped in with index.html (about 7,800 files, 30 MB).
-  The preview image is one Topsoil card for every page, `site/share.png` (1200x630),
-  drawn from `site/design/share-card.html` by `py tools/share_card.py`: artwork is never
-  rehosted. Per-artist images (genre marks as PNG) would need an image library; not
-  done. Other explore links (`/explore?place=...`) keep the generic preview. After the
-  first upload, check `curl -s https://topsoil.vanbone.com/artist/<slug> | grep og:title`.
+  The site's own pages use one Topsoil card, `site/share.png` (1200x630), drawn from
+  `site/design/share-card.html` by `py tools/share_card.py`. Other explore links
+  (`/explore?place=...`) keep it. After the first upload, check
+  `curl -s https://topsoil.vanbone.com/artist/<slug> | grep og:title`.
+- **Artist share cards (added 21 Dec):** each artist page's preview image is its own
+  card (design: Design, share cards), `cards/<slug>.<hash>.png`. `cards.py` draws them
+  at deploy with headless Edge or Chrome from `site/cards/card.html` (local only, never
+  published), reusing `marks.js` and the real fonts, so the card always matches the
+  site; no image library needed. The hash covers what the card shows (`card_inputs`:
+  name, place, genres, up to 8 tags and 8 Sounds Like styles, 3 Sounds Like acts) and
+  the files that draw it, so the name changes with the image (cached for a year) and
+  only new or changed artists are redrawn. Python passes each card's data to the page
+  (`drawCard`), so the page makes no data requests while drawing. Drawn images are kept
+  in `data/cards/` between deploys (others deleted).
+  - Speed: Edge takes about a second per screenshot however simple the page, so 6
+    browsers draw side by side (`WORKERS`; 12 didn't all start): about 0.33s a card, 45
+    minutes for every artist after a design change. They load the page one at a time,
+    as the local server stalls when several load at once. A run that stops keeps what
+    it drew.
+  - Upload: only images the host lacks (one archive), before the artist pages; a list
+    of the images in use goes up too, and the rest are deleted after the swap. About
+    30 KB each, 240 MB for every artist.
+  - `py cards.py <slug> ...` draws some to `data/cards/preview/` to look at.
+  - `headless.py` holds the browser driver and local server, shared with the render
+    tests, which also draw two fixture cards against baselines.
 - **Clean URLs:** `/explore?...` and `/artist/<slug>`; `.htaccess` sends every page path
   to index.html, but not `/data/` (a missing data file is a 404). serve.py does the same
   locally.

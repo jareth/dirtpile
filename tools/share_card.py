@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tests.render import browser, site_server, wait_for  # noqa: E402
+from headless import browser, site_server, wait_for  # noqa: E402
 import common  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "site" / "share.png"
