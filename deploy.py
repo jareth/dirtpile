@@ -18,21 +18,29 @@ What dist/ holds:
   fonts/               site/fonts/: each .woff2 named by a hash of its contents too
                        (style.css's /fonts/ URLs rewritten to match), licences as they are
   .htaccess, robots.txt  from hosting/
+  share.png            site/share.png, the link-preview image (tools/share_card.py)
+  artist/<slug>.html   index.html again for each artist, with that artist's title,
+                       description and URL for link previews (.htaccess serves it for
+                       /artist/<slug>; the page itself is the same)
   data/build/home.json and data/build/<version>/   the latest build (py build.py)
 
 Upload order, so a visitor never sees a half-published site: the new data folder
-(uploaded under a temporary name, then renamed), the hashed files, home.json, then
-index.html. Afterwards the host keeps the newest two data folders (as build.py does
+(uploaded under a temporary name, then renamed), the hashed files, the artist pages
+(one archive, unpacked beside the live folder), home.json, then index.html and the
+artist folder swapped in. Afterwards the host keeps the newest two data folders (as build.py does
 locally) and drops hashed files (fonts included) more than a week old.
 """
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
 import common
@@ -45,6 +53,8 @@ RAW = common.RAW
 HOSTING = ROOT / "hosting"
 DIST = ROOT / "dist"
 DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
+SITE_URL = "https://topsoil.vanbone.com"  # for the artist pages' og:url and canonical link
+SLUG_RE = re.compile(r"[a-z0-9-]+")  # artist pages only for plain slugs (a few start with "-")
 KEEP_VERSIONS = 2
 
 # What the published data may contain (build.py, write_site). Anything else stops the
@@ -206,6 +216,77 @@ def check_privacy(version, raw=None):
         raise Abort("Not deploying: the build holds data that must never be public:\n  " + "\n  ".join(problems))
 
 
+# ---------------------------------------------------------------- artist pages for link previews
+# Link previews (Discord, Slack, iMessage) read the HTML without running the site's
+# script, so every page would show the site's own title. Each artist gets a copy of
+# index.html with its own title, description and URL; the image stays the Topsoil card
+# (artwork is never rehosted). Only what the artist page shows goes in: no review text,
+# and nothing dated, since previews are cached for weeks.
+
+def describe(artist, sounds_like):
+    """An artist's link-preview description: genres, place, tags, Sounds Like."""
+    genres = " / ".join(artist.get("genres") or [])
+    where = ", ".join(x for x in (artist.get("region"), artist.get("state")) if x)
+    lead = f"{genres} artist" if genres else "Artist"
+    parts = [f"{lead} from {where}." if where else f"{lead} on triple j Unearthed."]
+    own = {g.lower() for g in artist.get("genres") or []}
+    tags = [t for t in artist.get("tags") or [] if t not in own][:4]
+    if tags:
+        parts.append("Tagged " + ", ".join(tags) + ".")
+    if sounds_like:
+        acts = sounds_like[:3]
+        listed = ", ".join(acts[:-1]) + " and " + acts[-1] if len(acts) > 1 else acts[0]
+        parts.append(f"Sounds like {listed}.")
+    parts.append("Find more new local music on Topsoil.")
+    return " ".join(parts)
+
+
+# The tags share_page changes: each must be in index.html exactly once.
+HEAD_TAGS = {
+    "title": re.compile(r"<title>[^<]*</title>"),
+    "description": re.compile(r'<meta name="description" content="[^"]*">'),
+    "og:title": re.compile(r'<meta property="og:title" content="[^"]*">'),
+    "og:description": re.compile(r'<meta property="og:description" content="[^"]*">'),
+}
+
+
+def share_page(page, title, description, url):
+    """index.html with its title and preview tags for one page, plus its URL."""
+    t, d, u = (html.escape(s, quote=True) for s in (title, description, url))
+    new = {"title": f"<title>{t}</title>",
+           "description": f'<meta name="description" content="{d}">',
+           "og:title": f'<meta property="og:title" content="{t}">',
+           "og:description": f'<meta property="og:description" content="{d}">\n'
+                             f'<meta property="og:url" content="{u}">\n<link rel="canonical" href="{u}">'}
+    for key, pattern in HEAD_TAGS.items():
+        page, n = pattern.subn(lambda m, k=key: new[k], page)
+        if n != 1:
+            raise Abort(f"site/index.html should have one {key} tag (deploy.py, share_page)")
+    return page
+
+
+def write_artist_pages(page, version):
+    """dist/artist/<slug>.html for every artist with a plain slug. Returns how many."""
+    folder = BUILD / version
+    core = json.loads((folder / "core.json").read_text(encoding="utf-8"))
+    details = {}
+    for path in (folder / "details").glob("*.json"):
+        details.update(json.loads(path.read_text(encoding="utf-8")))
+    out = DIST / "artist"
+    out.mkdir()
+    n = 0
+    for row in core["rows"]:
+        a = dict(zip(core["fields"], row, strict=True))
+        if not (isinstance(a["slug"], str) and SLUG_RE.fullmatch(a["slug"])):
+            continue
+        sounds = (details.get(a["slug"]) or {}).get("soundsLike") or []
+        text = share_page(page, f"{a['name']} · Topsoil", describe(a, sounds), f"{SITE_URL}/artist/{a['slug']}")
+        with open(out / f"{a['slug']}.html", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        n += 1
+    return n
+
+
 def assemble():
     """Build dist/ and return (version, hashed file names)."""
     version = json.loads((BUILD / "home.json").read_text(encoding="utf-8"))["version"]
@@ -238,6 +319,10 @@ def assemble():
     names["js"], page = copy_modules(page)
     with open(DIST / "index.html", "w", encoding="utf-8", newline="\n") as f:
         f.write(page)
+    names["artist pages"] = write_artist_pages(page, version)
+    if not (SITE / "share.png").is_file():
+        raise Abort("site/share.png is missing: run py tools/share_card.py")
+    shutil.copy2(SITE / "share.png", DIST)
     for path in HOSTING.iterdir():
         shutil.copy2(path, DIST)
     shutil.copy2(BUILD / "home.json", DIST / "data" / "build")
@@ -246,7 +331,7 @@ def assemble():
     all_files = [p for p in DIST.rglob("*") if p.is_file()]
     files, size = len(all_files), sum(p.stat().st_size for p in all_files)
     print(f"dist/: {files} files, {size / 1024 / 1024:.1f} MB (data version {version}; "
-          f"{names['js']}/, {names['style.css']})")
+          f"{names['js']}/, {names['style.css']}, {names['artist pages']} artist pages)")
     return version, names
 
 
@@ -318,13 +403,24 @@ def upload(host, remote, version, names):
         run([ssh, host, f"chmod -R u=rwX,go=rX {data}/{version}.part && mv {data}/{version}.part {data}/{version}"])
     else:
         print(f"data/build/{version} is already on the host")
-    top = [str(DIST / n) for n in (names["style.css"], ".htaccess", "robots.txt")]
+    top = [str(DIST / n) for n in (names["style.css"], ".htaccess", "robots.txt", "share.png")]
     run([scp, "-q"] + top + [f"{host}:{remote}/"])
     run([scp, "-r", "-q", str(DIST / "js"), f"{host}:{remote}/"])
     run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/js"])
     if (DIST / "fonts").is_dir():
         run([scp, "-r", "-q", str(DIST / "fonts"), f"{host}:{remote}/"])
         run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/fonts"])
+    # Artist pages: one archive (thousands of files one by one over scp is slow), unpacked
+    # into artist.part beside the live folder, swapped in with index.html below.
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "artist.tar"
+        with tarfile.open(archive, "w") as tar:
+            for path in sorted((DIST / "artist").iterdir(), key=str):
+                tar.add(path, arcname=path.name)
+        run([scp, "-q", str(archive), f"{host}:{remote}/artist.tar.part"])
+    run([ssh, host, f"rm -rf {remote}/artist.part && mkdir {remote}/artist.part && "
+                    f"tar -xf {remote}/artist.tar.part -C {remote}/artist.part && rm {remote}/artist.tar.part && "
+                    f"chmod -R u=rwX,go=rX {remote}/artist.part"])
     # home.json, then index.html: each copied beside the old one, then swapped in.
     run([scp, "-q", str(DIST / "data" / "build" / "home.json"), f"{host}:{data}/home.json.part"])
     run([scp, "-q", str(DIST / "index.html"), f"{host}:{remote}/index.html.part"])
@@ -334,6 +430,10 @@ def upload(host, remote, version, names):
         f"chmod -R u=rwX,go=rX {remote}/data {remote}/index.html.part {data}/home.json.part",
         f"mv {data}/home.json.part {data}/home.json",
         f"mv {remote}/index.html.part {remote}/index.html",
+        # The old artist folder out, the new one in: between the two moves an artist URL
+        # gets index.html (the generic preview), never an error.
+        f"rm -rf {remote}/artist.old && (test ! -d {remote}/artist || mv {remote}/artist {remote}/artist.old) && "
+        f"mv {remote}/artist.part {remote}/artist && rm -rf {remote}/artist.old",
         # Newest two data folders stay (a page open during a deploy keeps working).
         f"cd {data} && (ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -{KEEP_VERSIONS} | xargs -r rm -rf)",
         # app.*.js: the single script before the modules (Dec 2026).

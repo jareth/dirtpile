@@ -4,8 +4,21 @@
     {
       "name": "explore",
       "runtimeExecutable": "py",
-      "runtimeArgs": ["serve.py", "8765"],
+      "runtimeArgs": [
+        "serve.py",
+        "8765"
+      ],
       "port": 8765
+    },
+    {
+      "name": "dist",
+      "runtimeExecutable": "py",
+      "runtimeArgs": [
+        "serve.py",
+        "--dist",
+        "8766"
+      ],
+      "port": 8766
     }
   ]
 }

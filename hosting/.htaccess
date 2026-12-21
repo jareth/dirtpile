@@ -14,6 +14,10 @@ DirectoryIndex index.html
   # Clean URLs: every page path (/explore, /artist/nuera) is index.html; the page reads
   # the path itself. Real files and the data folder are served as they are, so a
   # missing data file is a 404, not a page.
+  # First, an artist URL with its own copy of the page (deploy.py writes
+  # artist/<slug>.html, with that artist's title and link-preview tags) gets that copy.
+  RewriteCond %{REQUEST_FILENAME}.html -f
+  RewriteRule ^artist/[a-z0-9-]+$ $0.html [L]
   RewriteCond %{REQUEST_URI} !^/data/
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteRule ^ index.html [L]
@@ -21,15 +25,15 @@ DirectoryIndex index.html
 
 <IfModule mod_headers.c>
   # Code and styles have a hash of their contents in the name, and each build's data
-  # folder is never changed: cache them for a year. index.html and home.json change with
-  # each deploy: check them every time.
+  # folder is never changed: cache them for a year. index.html, the artist pages
+  # (artist/<slug>.html) and home.json change with each deploy: check them every time.
   <FilesMatch "\.(js|css|woff2)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
   <If "%{REQUEST_URI} =~ m#^/data/build/\d{8}T\d{6}/#">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </If>
-  <FilesMatch "^(index\.html|home\.json)$">
+  <FilesMatch "(\.html|^home\.json)$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
   # What pages may load: the site's own code, data and fonts (no other hosts), and the

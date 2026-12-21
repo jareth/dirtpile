@@ -112,6 +112,60 @@ class AssembleTest(DeployCase):
             self.assemble()
         self.assertIn("gone.js", str(e.exception))
 
+    def test_artist_pages_carry_each_artists_preview(self):
+        version, names = self.assemble()
+        dist = self.w / "dist"
+        core = json.loads((dist / "data" / "build" / version / "core.json").read_text(encoding="utf-8"))
+        slugs = [row[core["fields"].index("slug")] for row in core["rows"]]
+        self.assertEqual(names["artist pages"], len(slugs))
+        self.assertEqual(sorted(p.stem for p in (dist / "artist").iterdir()), sorted(slugs))
+        self.assertTrue((dist / "share.png").is_file())
+        page = (dist / "artist" / "moss-arcade.html").read_text(encoding="utf-8")
+        self.assertIn("<title>Moss Arcade · Topsoil</title>", page)
+        self.assertIn('<meta property="og:title" content="Moss Arcade · Topsoil">', page)
+        self.assertIn(f'<meta property="og:url" content="{deploy.SITE_URL}/artist/moss-arcade">', page)
+        self.assertIn(f'<link rel="canonical" href="{deploy.SITE_URL}/artist/moss-arcade">', page)
+        self.assertIn('content="Indie / Rock artist from Brisbane, QLD.', page)
+        self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/share.png">', page)
+        # Otherwise the same page: same code, same styles.
+        index = (dist / "index.html").read_text(encoding="utf-8")
+        strip = lambda t: re.sub(r"<title>.*?</title>|<meta (name|property)=\"(description|og:\w+)\"[^>]*>|"
+                                 r"<link rel=\"canonical\"[^>]*>", "", t)
+        self.assertEqual(strip(page).split(), strip(index).split())
+
+    def test_artist_page_text_is_escaped(self):
+        self.assertEqual(deploy.share_page(
+            '<title>x</title><meta name="description" content="x"><meta property="og:title" content="x">'
+            '<meta property="og:description" content="x">',
+            '<b>"Q" & A</b> · Topsoil', 'say "hi" <now>', "https://e.test/artist/q"),
+            '<title>&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Topsoil</title>'
+            '<meta name="description" content="say &quot;hi&quot; &lt;now&gt;">'
+            '<meta property="og:title" content="&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Topsoil">'
+            '<meta property="og:description" content="say &quot;hi&quot; &lt;now&gt;">\n'
+            '<meta property="og:url" content="https://e.test/artist/q">\n'
+            '<link rel="canonical" href="https://e.test/artist/q">')
+
+    def test_index_without_a_preview_tag_stops(self):
+        page = self.w / "site" / "index.html"
+        page.write_text(re.sub(r'<meta property="og:title"[^>]*>', "", page.read_text(encoding="utf-8")),
+                        encoding="utf-8")
+        with self.assertRaises(Abort) as e:
+            self.assemble()
+        self.assertIn("og:title", str(e.exception))
+
+    def test_missing_share_image_stops(self):
+        (self.w / "site" / "share.png").unlink()
+        with self.assertRaises(Abort) as e:
+            self.assemble()
+        self.assertIn("share_card.py", str(e.exception))
+
+    def test_odd_slugs_get_no_artist_page(self):
+        """A slug that isn't plain never becomes a file name (the .htaccess rule matches the same)."""
+        for slug in ("-fig", "a-b-1"):
+            self.assertTrue(deploy.SLUG_RE.fullmatch(slug), slug)
+        for slug in ("../x", "a/b", "A", "a b", "a.html", ""):
+            self.assertFalse(deploy.SLUG_RE.fullmatch(slug), slug)
+
     def fake_fonts(self):
         """Stand-in font files under the names style.css uses, plus a licence."""
         fonts = self.w / "site" / "fonts"
@@ -299,6 +353,19 @@ class PrivacyTest(DeployCase):
         self.assertFalse((self.w / "dist").exists())
 
 
+class DescribeTest(unittest.TestCase):
+    def test_full(self):
+        a = {"genres": ["Indie", "Rock"], "region": "Brisbane", "state": "QLD",
+             "tags": ["indie", "jangle pop", "shoegaze", "fuzz", "lo fi", "surf"]}
+        self.assertEqual(deploy.describe(a, ["Alpha", "Beta", "Gamma", "Delta"]),
+                         "Indie / Rock artist from Brisbane, QLD. Tagged jangle pop, shoegaze, fuzz, lo fi. "
+                         "Sounds like Alpha, Beta and Gamma. Find more new local music on Topsoil.")
+
+    def test_sparse(self):
+        self.assertEqual(deploy.describe({"genres": [], "region": "", "state": None, "tags": []}, ["Alpha"]),
+                         "Artist on triple j Unearthed. Sounds like Alpha. Find more new local music on Topsoil.")
+
+
 class Recorder:
     """Stands in for subprocess.run; answers the "have this version?" probe."""
 
@@ -340,6 +407,15 @@ class UploadTest(DeployCase):
         modules = idx(r"scp -r -q .*js user@host:public_html/site/$")
         self.assertEqual(flat[modules + 1], "ssh user@host chmod -R u=rwX,go=rX public_html/site/js")
         swap = idx(r"mv public_html/site/data/build/home\.json\.part .* && mv public_html/site/index\.html\.part")
+        pages = idx(r"scp -q .*artist\.tar user@host:public_html/site/artist\.tar\.part$")
+        unpack = idx(r"tar -xf public_html/site/artist\.tar\.part -C public_html/site/artist\.part")
+        self.assertIn("chmod -R u=rwX,go=rX public_html/site/artist.part", flat[unpack])
+        self.assertLess(modules, pages)  # the artist pages load this deploy's code
+        self.assertLess(pages, unpack)
+        self.assertLess(unpack, swap)
+        steps = flat[swap].split(" && ")
+        self.assertLess(steps.index("mv public_html/site/index.html.part public_html/site/index.html"),
+                        steps.index("mv public_html/site/artist.part public_html/site/artist"))
         self.assertLess(data_part, data_mv)
         self.assertLess(data_mv, hashed)
         self.assertLess(hashed, swap)
@@ -468,6 +544,10 @@ class HostingTest(unittest.TestCase):
         ht = (ROOT / "hosting" / ".htaccess").read_text(encoding="utf-8")
         self.assertIn("RewriteCond %{REQUEST_URI} !^/data/", ht)
         self.assertIn("RewriteRule ^ index.html [L]", ht)
+        # An artist's own page first, for the slugs deploy.py writes pages for.
+        self.assertLess(ht.index("RewriteRule ^artist/[a-z0-9-]+$ $0.html [L]"), ht.index("RewriteRule ^ index.html"))
+        self.assertEqual(deploy.SLUG_RE.pattern, "[a-z0-9-]+")
+        self.assertIn('<FilesMatch "(\\.html|^home\\.json)$">', ht)  # never cached as immutable
 
     def test_csp_allows_no_inline_or_foreign_script(self):
         """Review S2: script only from the site itself, so a missed escape can't run code."""

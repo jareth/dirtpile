@@ -124,7 +124,8 @@ class DistModeTest(unittest.TestCase):
 
     def test_serves_dist_and_still_never_the_raw_crawl(self):
         dist = self.root / "dist"
-        for rel in ("index.html", "app.abc123.js", "data/build/home.json", "data/raw/artists/x.json"):
+        for rel in ("index.html", "app.abc123.js", "data/build/home.json", "data/raw/artists/x.json",
+                    "artist/nuera.html"):
             (dist / rel).parent.mkdir(parents=True, exist_ok=True)
             (dist / rel).write_text("x", encoding="utf-8")
         started = self.run_main("--dist", "9999")
@@ -135,6 +136,8 @@ class DistModeTest(unittest.TestCase):
         self.assertEqual(path("/app.abc123.js"), (dist / "app.abc123.js").resolve())
         self.assertEqual(path("/data/build/home.json"), (dist / "data/build/home.json").resolve())
         self.assertEqual(path("/artist/x"), (dist / "index.html").resolve())
+        self.assertEqual(path("/artist/nuera"), (dist / "artist/nuera.html").resolve())  # as .htaccess
+        self.assertFalse(path("/artist/..%2f..%2fdata%2fraw%2fartists%2fx").exists())  # refused: a 404
         self.assertFalse(path("/data/raw/artists/x.json").exists())
 
     def test_missing_dist_stops(self):

@@ -6,6 +6,8 @@
   /data/build/...  files in the project's data/build/ (home.json and so on); anything
                    else under /data/ is a 404, so the raw crawl is never served
   /<file>          site/<file> (index.html, js/, style.css, design/ mockups)
+  /artist/<slug>   artist/<slug>.html if there is one (deploy.py writes them into dist/),
+                   as on the host
   anything else    site/index.html, so clean URLs (/explore?place=Brisbane, /artist/nuera)
                    work as they do on the host (.htaccess there). Folders are never listed.
 
@@ -68,6 +70,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return missing
             local = inside(DATA / "build", parts[2:])
             return local if local and os.path.isfile(local) else missing
+        if len(parts) == 2 and parts[0] == "artist":
+            share = inside(SITE, ["artist", parts[1] + ".html"])
+            if share and os.path.isfile(share):
+                return share
         local = inside(SITE, parts)
         # A file, or else the page: folders are never listed (the host has -Indexes).
         return local if local and os.path.isfile(local) else str(SITE / "index.html")

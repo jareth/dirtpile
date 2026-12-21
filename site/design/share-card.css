@@ -1,0 +1,19 @@
+/* The share card (share-card.html): always the light look, whatever the system says. */
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #f3f3f0; color: #16151d; }
+.card { position: relative; width: 1200px; height: 630px; padding: 64px 72px; box-sizing: border-box; }
+.card::after { content: ""; position: absolute; right: 0; top: 0; width: 150px; height: 150px; background: #7a5cff;
+               clip-path: polygon(0 0, 100% 100%, 0 100%); }  /* as the site header's */
+.card .brand { display: flex; align-items: center; gap: 18px; font: 500 52px/1 var(--display); letter-spacing: -.01em; }
+.card .logo { width: 44px; height: 44px; background: #ff6a4d; clip-path: polygon(0 0, 100% 0, 100% 40%, 40% 100%, 0 100%); }
+.card .block { position: absolute; left: 72px; right: 280px; bottom: 72px; padding: 44px 48px 48px; background: #e9e04a;
+               clip-path: polygon(0 0, 100% 0, 100% calc(100% - 56px), calc(100% - 56px) 100%, 0 100%); }
+.card h1 { margin: 0 0 18px; font: 400 76px/1 var(--display); letter-spacing: -.03em; }
+.card h1 .soft { color: rgba(22, 21, 29, .62); }
+.card p { margin: 0; font: 400 26px/1.3 var(--text); color: rgba(22, 21, 29, .85); }
+.shapes { position: absolute; right: 72px; bottom: 72px; width: 180px; height: 180px; }
+.shapes i { position: absolute; display: block; mix-blend-mode: multiply; }
+.shapes .a { left: 0; top: 0; width: 110px; height: 110px; border-radius: 50%; background: #ff6a4d; }
+.shapes .b { right: 0; top: 20px; width: 90px; height: 120px; background: #46c1ff; }
+.shapes .c { left: 30px; bottom: 0; width: 120px; height: 70px; background: #ff8fc7;
+             clip-path: polygon(0 100%, 50% 0, 100% 100%); }
+.shapes .d { right: 10px; bottom: 0; width: 60px; height: 60px; background: #e9e04a; }

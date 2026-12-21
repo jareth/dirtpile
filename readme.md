@@ -744,6 +744,20 @@ needed).
   promo text two acts share with a review). Short reviews ("love it") aren't matched
   either, since they're ordinary words.
 - **Test before publishing:** `py serve.py --dist` serves exactly what would be uploaded.
+- **Link previews (added 21 Dec):** Discord, Slack and the like read a page's HTML
+  without running its script, so every shared link showed the site's own title.
+  deploy.py now writes `artist/<slug>.html` for every artist: index.html with that
+  artist's title ("Moss Arcade · Topsoil"), a description built from what the artist page
+  shows (genres, place, up to 4 tags, the first 3 Sounds Like acts; nothing dated, no
+  review text), `og:url` and a canonical link. `.htaccess` serves it for `/artist/<slug>`
+  when it exists (plain slugs only, `[a-z0-9-]+`, as deploy.py's `SLUG_RE`), and
+  index.html otherwise; serve.py `--dist` does the same. They go up as one tar archive,
+  unpacked into `artist.part` and swapped in with index.html (about 7,800 files, 30 MB).
+  The preview image is one Topsoil card for every page, `site/share.png` (1200x630),
+  drawn from `site/design/share-card.html` by `py tools/share_card.py`: artwork is never
+  rehosted. Per-artist images (genre marks as PNG) would need an image library; not
+  done. Other explore links (`/explore?place=...`) keep the generic preview. After the
+  first upload, check `curl -s https://topsoil.vanbone.com/artist/<slug> | grep og:title`.
 - **Clean URLs:** `/explore?...` and `/artist/<slug>`; `.htaccess` sends every page path
   to index.html, but not `/data/` (a missing data file is a 404). serve.py does the same
   locally.

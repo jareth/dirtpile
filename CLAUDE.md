@@ -33,8 +33,11 @@ the user's say-so.
   `main.js`); write HTML only with `html.js`'s escaping `html` template. Run `py serve.py` and open
   http://127.0.0.1:8765/ (it serves site/ and data/build/ like the host does).
 - `deploy.py`: assembles `dist/` (site with hashed file names, `hosting/` files, latest
-  build) and uploads it over SSH (`--upload --host user@host`). Never upload without
+  build, an `artist/<slug>.html` copy of the page per artist for link previews) and
+  uploads it over SSH (`--upload --host user@host`). Never upload without
   the user asking: it publishes to the public site.
+- `tools/share_card.py`: redraws `site/share.png`, the link-preview image, from
+  `site/design/share-card.html`.
 - `hosting/`: `.htaccess` (clean URLs, caching, gzip, HTTPS) and `robots.txt` for the
   Apache host.
 - `tests/`: unit tests (`py -m unittest discover -s tests -t .`) and render tests
