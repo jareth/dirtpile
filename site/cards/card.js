@@ -17,7 +17,7 @@ function card(a) {
         a.tags.map(t => html`<span class="chip">${t}</span>`)}</div>
       ${a.inferred.length ? html`<div class="chips">${a.inferred.map(t => html`<span class="chip inferred">${t}</span>`)}</div>` : ""}
     </div>
-    <div class="foot"><div class="brand"><i class="logo"></i>topsoil</div>${
+    <div class="foot"><div class="brand"><i class="logo"></i>dirtpile</div>${
       a.soundsLike.length ? html`<div class="sounds">Sounds like ${a.soundsLike.join(", ")}</div>` : ""}</div>
   </div>`;
 }
@@ -29,7 +29,7 @@ function groupCard(g) {
     <div class="list"><div class="label">${g.label}</div>
       ${g.artists.map(a => html`<div class="row">${genreMark(a, 50)}<span><b>${a.name}</b>${
         a.about ? html`<span class="about"> – ${a.about}</span>` : ""}</span></div>`)}</div>
-    <div class="foot"><div class="brand"><i class="logo"></i>topsoil</div></div>
+    <div class="foot"><div class="brand"><i class="logo"></i>dirtpile</div></div>
   </div>`;
 }
 

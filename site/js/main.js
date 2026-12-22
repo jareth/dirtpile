@@ -1,4 +1,4 @@
-// Topsoil explorer: the site's entry point (index.html loads it as a module). Loads
+// Dirtpile explorer: the site's entry point (index.html loads it as a module). Loads
 // home.json, then draws the page the URL names; core.json follows in the background.
 import { loadCore, loadHome, site } from "./data.js";
 import { renderArtist } from "./artist.js";
@@ -31,7 +31,7 @@ async function showPage({ parts, q, saved, current }) {
   try { await loadHome(); } catch (e) { return showError(e); }
   const { counts, airplayFrom, builtAt } = site.home;
   startSearch();
-  setHTML(document.getElementById("foot"), html`<p>Topsoil is an independent project, not affiliated with the ABC or
+  setHTML(document.getElementById("foot"), html`<p>Dirtpile is an independent project, not affiliated with the ABC or
     triple j. ${counts.artists.toLocaleString()} artists from public triple j Unearthed pages, airplay from
     ${counts.episodes.toLocaleString()} episodes since ${airplayFrom}, updated ${builtAt.slice(0, 10)}.
     Listen, see artwork and read reviews on Unearthed.</p>

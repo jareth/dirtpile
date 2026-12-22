@@ -3,7 +3,7 @@
 Used by the render tests (tests/render.py) and to draw the link-preview images
 (cards.py, tools/share_card.py).
 
-The browser is Microsoft Edge (part of Windows) or Chrome. Set TOPSOIL_BROWSER to use
+The browser is Microsoft Edge (part of Windows) or Chrome. Set DIRTPILE_BROWSER to use
 another Chromium-based browser.
 """
 import base64
@@ -120,7 +120,7 @@ class DevTools:
 
 
 def find_browser():
-    candidates = [os.environ.get("TOPSOIL_BROWSER"),
+    candidates = [os.environ.get("DIRTPILE_BROWSER"),
                   r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
                   r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
                   r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -129,12 +129,12 @@ def find_browser():
     for c in candidates:
         if c and Path(c).is_file():
             return c
-    raise Abort("No Edge or Chrome found; set TOPSOIL_BROWSER to a Chromium-based browser.")
+    raise Abort("No Edge or Chrome found; set DIRTPILE_BROWSER to a Chromium-based browser.")
 
 
 @contextlib.contextmanager
 def browser(extra_args=()):
-    profile = tempfile.mkdtemp(prefix="topsoil-render-")
+    profile = tempfile.mkdtemp(prefix="dirtpile-render-")
     proc = subprocess.Popen([find_browser(), "--headless=new", "--remote-debugging-port=0",
                              f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
                              "--disable-extensions", "--disable-sync", "--hide-scrollbars", "--mute-audio",

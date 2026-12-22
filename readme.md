@@ -354,7 +354,7 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
     weights); artists known only from review links become name-only "stubs" that link to
     Unearthed
   - nothing from fans and no review text or ratings reaches the index
-- `site/`: the Topsoil site (static HTML, CSS and JS, no dependencies). Run
+- `site/`: the Dirtpile site (static HTML, CSS and JS, no dependencies). Run
   `py serve.py` and open http://127.0.0.1:8765/; the page fetches `/data/build/` and
   uses clean URLs (`/explore?place=Brisbane`, `/artist/moss-arcade`), so it needs serve.py
   locally (not file:// or a plain file server).
@@ -419,7 +419,7 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   must give "Couldn't load the data", not a page stuck loading. Hostile URLs check
   that values from the URL are escaped (review S1), and odd ones (`/artist/%E0`,
   `/artist/constructor`) and a corrupt stored trail must still give a page (C9). Uses Edge (part of
-  Windows) or Chrome headless over the DevTools protocol (`TOPSOIL_BROWSER` for another).
+  Windows) or Chrome headless over the DevTools protocol (`DIRTPILE_BROWSER` for another).
   After an intended change to the look, check `tests/render/output/report.html` (baseline,
   this run and changed pixels side by side), then `py tests/render.py --update`.
   `--real` runs the checks on the real build instead, without baselines.
@@ -459,7 +459,8 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
 Moving the site out of the prototype one step at a time. Mockups are in `site/design/`
 (`directions.html`, `directions-2.html`, `directions-3.html` is the chosen one).
 
-- **Name:** Topsoil (working name; it nods to "unearthed" without borrowing it).
+- **Name:** Dirtpile (it nods to "unearthed" without borrowing it). Renamed on 23 Dec from
+  the working name, Topsoil, which had no good domain available.
   Considered: Radar, but Spotify's "Release Radar" is a well-known new-music playlist.
 - **Look:** fresh and young, but not bold and blocky; steer clear of other music apps and
   of the Unearthed site (no green, no bold condensed capitals, no pill buttons, no
@@ -554,7 +555,7 @@ Moving the site out of the prototype one step at a time. Mockups are in `site/de
     control; a focused tile shows a ring (its cut corner would hide an outline).
   - Screen readers: both suggestion boxes are comboboxes with the highlighted option
     announced; the result count is announced after a filter change.
-  - Tab titles per page ("hyperpop in Brisbane · Topsoil", "Moss Arcade · Topsoil").
+  - Tab titles per page ("hyperpop in Brisbane · Dirtpile", "Moss Arcade · Dirtpile").
   - Data requests give up after 10 seconds a try (30 for core.json) and try again, so
     a stalled request doesn't hang the page.
 - **Loading (21 Dec):** on a slow connection the page showed only a small "Loading
@@ -744,19 +745,19 @@ A review seen on the homepage counts towards freshness before the artist is refe
    `build.py` (`REVIEW_WEIGHT`, the 0.6 and 0.4 multipliers), and whether inferred styles
    hold up.
 6. ~~Phase 2: choose hosting, then build the explore website from the prototype.~~
-   (live 21 Dec at https://topsoil.vanbone.com; see "Hosting").
+   (live 21 Dec, moving to https://dirtpile.au; see "Hosting").
    The site data is already split for static hosting (20 Dec, see "Site data files").
    Raw files are fine as they are: 205 MB of artists (24 KB each), 82 MB of episodes.
 
 ### Hosting (decided 20 Dec)
 
-A static site at **topsoil.vanbone.com**, on the user's existing shared hosting
-(Apache, SSH). Rejected: Cloudflare Pages and Netlify (no need with hosting
+A static site at **dirtpile.au** (decided 23 Dec; first live on a vanbone.com subdomain),
+on the user's existing shared hosting (Apache, SSH). Rejected: Cloudflare Pages and Netlify (no need with hosting
 already paid for); Datasette and a search server (the static site already does what's
 needed).
 
 - **Publishing:** crawl, then `py build.py`, then `py deploy.py --upload --host user@host`
-  (or set `TOPSOIL_SSH`). deploy.py assembles `dist/` (the site with styles renamed by a
+  (or set `DIRTPILE_SSH`). deploy.py assembles `dist/` (the site with styles renamed by a
   hash of their contents and the modules in `js/<hash>/`, a folder named by a hash of
   them all, so their relative imports work unchanged, `hosting/.htaccess` and `robots.txt`, and the
   latest build's data), checks that the data has only the fields the site publishes,
@@ -765,7 +766,7 @@ needed).
   renamed), hashed files, home.json, index.html. The host keeps the newest two data
   folders, and drops older data folders, hashed files and module folders a week after
   they stopped being live (never the live ones; see Caching for why).
-  The site folder on the host comes from `--dir` or `TOPSOIL_DIR`.
+  The site folder on the host comes from `--dir` or `DIRTPILE_DIR`.
   Before any ssh or scp call, deploy.py checks its inputs, because they go unquoted
   into remote commands that include `rm -rf` (added 20 Dec): the data version must be a
   build folder name, `--dir` a plain folder under the home folder (no `..`, `~`, spaces or
@@ -791,16 +792,16 @@ needed).
 - **Link previews (added 21 Dec):** Discord, Slack and the like read a page's HTML
   without running its script, so every shared link showed the site's own title.
   deploy.py now writes `artist/<slug>.html` for every artist: index.html with that
-  artist's title ("Moss Arcade · Topsoil"), a description built from what the artist page
+  artist's title ("Moss Arcade · Dirtpile"), a description built from what the artist page
   shows (genres, place, up to 4 tags, the first 3 Sounds Like acts; nothing dated, no
   review text), `og:url` and a canonical link. `.htaccess` serves it for `/artist/<slug>`
   when it exists (plain slugs only, `[a-z0-9-]+`, as deploy.py's `SLUG_RE`), and
   index.html otherwise; serve.py `--dist` does the same. They go up as one tar archive,
   unpacked into `artist.part` and swapped in with index.html (about 7,800 files, 30 MB).
-  The site's own pages use one Topsoil card, `site/share.png` (1200x630), drawn from
+  The site's own pages use one Dirtpile card, `site/share.png` (1200x630), drawn from
   `site/design/share-card.html` by `py tools/share_card.py`. Explore links with more
   than one place or style in them keep it. After the first upload, check
-  `curl -s https://topsoil.vanbone.com/artist/<slug> | grep og:title`.
+  `curl -s https://dirtpile.au/artist/<slug> | grep og:title`.
 - **Artist share cards (added 21 Dec):** each artist page's preview image is its own
   card (design: Design, share cards), `cards/<slug>.<hash>.png`. `cards.py` draws them
   at deploy with headless Edge or Chrome from `site/cards/card.html` (local only, never
@@ -896,9 +897,9 @@ needed).
   CJK, symbols and emoji still fall back to the system font, as they did with Google.
 - **HSTS (.htaccess, added 21 Dec, once the certificate was on):** browsers that have
   visited use HTTPS only, for a year. This host only: no `includeSubDomains` or `preload`
-  (preload would reach vanbone.com's other names and is hard to undo). serve.py doesn't
+  (they would reach any other names under the domain, and preload is hard to undo). serve.py doesn't
   send it (local pages are plain HTTP). The certificate is Let's Encrypt, from the
-  host (90 days, renewed by the host; covers topsoil and www.topsoil). If it lapses,
+  host (90 days, renewed by the host; dirtpile.au needs its own). If it lapses,
   visitors can't click past the warning, so that renewal matters.
 - **Not yet:** analytics (none for now).
 - **Setup on the host (done by hand):** point the domain at the host and at the site

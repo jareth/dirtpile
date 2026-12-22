@@ -154,16 +154,16 @@ class CardTest(unittest.TestCase):
     def test_page_text(self):
         g = self.group(artists=[artist("a", upload="2026-11-25"), artist("b", upload="2026-11-25")])
         self.assertEqual(groups.describe(g, NOW), "2 artists from Brisbane, QLD on triple j Unearthed. "
-                                                  "Fresh right now: A and B. Find new local music on Topsoil.")
-        self.assertEqual(groups.page_title(g), "Brisbane · Topsoil")
+                                                  "Fresh right now: A and B. Find new local music on Dirtpile.")
+        self.assertEqual(groups.page_title(g), "Brisbane · Dirtpile")
         state = self.group(value="VIC", artists=[artist("old", upload="2020-01-01")])
         self.assertEqual(groups.describe(state, NOW), "1 artist from Victoria on triple j Unearthed. "
-                                                      "Latest: Old. Find new local music on Topsoil.")
-        self.assertEqual(groups.page_title(state), "Victoria · Topsoil")
+                                                      "Latest: Old. Find new local music on Dirtpile.")
+        self.assertEqual(groups.page_title(state), "Victoria · Dirtpile")
         style = self.group("style", "hip hop", [], state="")
         self.assertEqual(groups.describe(style, NOW), "0 hip hop artists on triple j Unearthed. "
-                                                      "Find new local music on Topsoil.")
-        self.assertEqual(groups.page_title(style), "hip hop · Topsoil")
+                                                      "Find new local music on Dirtpile.")
+        self.assertEqual(groups.page_title(style), "hip hop · Dirtpile")
         self.assertEqual(groups.explore_url("place", "Gold Coast", "https://e.test"),
                          "https://e.test/explore?place=Gold%20Coast")
 

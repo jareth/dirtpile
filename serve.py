@@ -1,4 +1,4 @@
-"""Local server for the Topsoil site, laid out like the live host.
+"""Local server for the Dirtpile site, laid out like the live host.
 
     py serve.py [port]          then open http://127.0.0.1:8765/
     py serve.py --dist [port]   serve dist/ instead: exactly what deploy.py would publish
@@ -155,7 +155,7 @@ def main():
             sys.exit("dist/ is missing: run py deploy.py")
     port = int(args[0]) if args else 8765
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=SITE))
-    print(f"Topsoil on http://127.0.0.1:{port}/ (Ctrl+C to stop)")
+    print(f"Dirtpile on http://127.0.0.1:{port}/ (Ctrl+C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

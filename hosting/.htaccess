@@ -1,4 +1,4 @@
-# Topsoil on Apache. deploy.py copies this to the site folder.
+# Dirtpile on Apache. deploy.py copies this to the site folder.
 
 Options -Indexes
 DirectoryIndex index.html

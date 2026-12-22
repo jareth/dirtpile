@@ -8,7 +8,7 @@ export const view = document.getElementById("view");  // where pages are drawn
 export const showError = e => setHTML(view, html`<div class="empty">Couldn't load the data: ${e.message}. Try reloading the page.</div>`);
 
 // Tab title for each page.
-export const setTitle = t => { document.title = t ? `${t} · Topsoil` : "Topsoil: new local music from triple j Unearthed"; };
+export const setTitle = t => { document.title = t ? `${t} · Dirtpile` : "Dirtpile: new local music from triple j Unearthed"; };
 // Screen readers: changes that don't move focus (a new result count) are read from here.
 export const announce = t => { const el = document.getElementById("announce"); el.textContent = ""; setTimeout(() => el.textContent = t, 50); };
 

@@ -96,7 +96,7 @@
   <div class="controls">
     <span>List: <button data-t="rows" aria-pressed="false">Hairline rows</button> <button data-t="tiles" aria-pressed="true">Tight tiles</button></span>
     <span>Mode: <button data-m="light" aria-pressed="true">Light</button> <button data-m="dark" aria-pressed="false">Dark</button></span>
-    <span>Name: <button data-n="topsoil" aria-pressed="true">topsoil</button> <button data-n="radar" aria-pressed="false">radar</button></span>
+    <span>Name: <button data-n="dirtpile" aria-pressed="true">dirtpile</button> <button data-n="radar" aria-pressed="false">radar</button></span>
   </div>
 </div>
 <div class="stage">
@@ -149,7 +149,7 @@ function item(a) {
     <div class="act">uploaded <b>${a.up}</b><span class="sep"> · </span><br>${a.r30 ? `<b class="hot">${a.r30}</b> reviews this month<span class="sep"> · </span><br>` : ""}${plays}</div>
   </div>`;
 }
-let treatment = "tiles", name = "topsoil", mode = "light";
+let treatment = "tiles", name = "dirtpile", mode = "light";
 function render() {
   for (const id of ["wide", "phone"]) {
     const f = document.getElementById(id);

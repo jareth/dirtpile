@@ -176,13 +176,13 @@ def describe(g, now):
         label = card_inputs(g, now)["label"]
         listed = ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
         parts.append(f"{label}: {listed}.")
-    parts.append("Find new local music on Topsoil.")
+    parts.append("Find new local music on Dirtpile.")
     return " ".join(parts)
 
 
 def page_title(g):
     """The explore page's own title for it (explore.js setTitle)."""
-    return f"{STATE_NAMES.get(g['value'], g['value']) if g['kind'] == 'place' else g['value']} · Topsoil"
+    return f"{STATE_NAMES.get(g['value'], g['value']) if g['kind'] == 'place' else g['value']} · Dirtpile"
 
 
 def special_rules(found):

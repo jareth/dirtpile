@@ -8,8 +8,8 @@ changes.
 
 ## Current stage
 
-Phase 1 (raw capture, build step, the Topsoil site) is done. Phase 2 is live: the static
-site is public at https://topsoil.vanbone.com on shared hosting (readme, Hosting), with every
+Phase 1 (raw capture, build step, the Dirtpile site) is done. Phase 2 is live: the static
+site is public on shared hosting, moving to https://dirtpile.au (readme, Hosting), with every
 fix from the December code review deployed. Uploads change the public site, so only on
 the user's say-so.
 
@@ -28,7 +28,7 @@ the user's say-so.
 - `build.py`: offline build step, raw files to `data/build/home.json` plus a versioned
   folder with `core.json` and 256 `details/NN.json` shards (styles, airplay, related
   artists with reasons). Builds are deterministic apart from time-based fields.
-- `site/`: the Topsoil site (look in readme, Design), fetching `/data/build/`, with
+- `site/`: the Dirtpile site (look in readme, Design), fetching `/data/build/`, with
   clean URLs; mockups in `site/design/`. Code is ES modules in `site/js/` (entry
   `main.js`); write HTML only with `html.js`'s escaping `html` template. Run `py serve.py` and open
   http://127.0.0.1:8765/ (it serves site/ and data/build/ like the host does).

@@ -158,17 +158,17 @@ class AssembleTest(DeployCase):
         self.assertEqual(sorted(p.stem for p in (dist / "artist").iterdir()), sorted(slugs))
         self.assertTrue((dist / "share.png").is_file())
         page = (dist / "artist" / "moss-arcade.html").read_text(encoding="utf-8")
-        self.assertIn("<title>Moss Arcade · Topsoil</title>", page)
-        self.assertIn('<meta property="og:title" content="Moss Arcade · Topsoil">', page)
+        self.assertIn("<title>Moss Arcade · Dirtpile</title>", page)
+        self.assertIn('<meta property="og:title" content="Moss Arcade · Dirtpile">', page)
         self.assertIn(f'<meta property="og:url" content="{deploy.SITE_URL}/artist/moss-arcade">', page)
         self.assertIn(f'<link rel="canonical" href="{deploy.SITE_URL}/artist/moss-arcade">', page)
         self.assertIn('content="Indie / Rock artist from Brisbane, QLD.', page)
         card = names["cards"]["moss-arcade"]
         self.assertRegex(card, r"^moss-arcade\.[0-9a-f]{10}\.png$")
         self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/cards/{card}">', page)
-        self.assertIn('<meta property="og:image:alt" content="Moss Arcade on Topsoil">', page)
+        self.assertIn('<meta property="og:image:alt" content="Moss Arcade on Dirtpile">', page)
         self.assertEqual(sorted(p.name for p in (dist / "cards").iterdir()), sorted(names["cards"].values()))
-        # The site's own page keeps the Topsoil card.
+        # The site's own page keeps the Dirtpile card.
         index = (dist / "index.html").read_text(encoding="utf-8")
         self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/share.png">', index)
         # Otherwise the same page: same code, same styles.
@@ -181,31 +181,31 @@ class AssembleTest(DeployCase):
             '<title>x</title><meta name="description" content="x"><meta property="og:title" content="x">'
             '<meta property="og:description" content="x"><meta property="og:image" content="x">'
             '<meta property="og:image:alt" content="x">',
-            '<b>"Q" & A</b> · Topsoil', 'say "hi" <now>', "https://e.test/artist/q",
-            "https://e.test/cards/q.png", '"Q" on Topsoil'),
-            '<title>&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Topsoil</title>'
+            '<b>"Q" & A</b> · Dirtpile', 'say "hi" <now>', "https://e.test/artist/q",
+            "https://e.test/cards/q.png", '"Q" on Dirtpile'),
+            '<title>&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Dirtpile</title>'
             '<meta name="description" content="say &quot;hi&quot; &lt;now&gt;">'
-            '<meta property="og:title" content="&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Topsoil">'
+            '<meta property="og:title" content="&lt;b&gt;&quot;Q&quot; &amp; A&lt;/b&gt; · Dirtpile">'
             '<meta property="og:description" content="say &quot;hi&quot; &lt;now&gt;">\n'
             '<meta property="og:url" content="https://e.test/artist/q">\n'
             '<link rel="canonical" href="https://e.test/artist/q">'
             '<meta property="og:image" content="https://e.test/cards/q.png">'
-            '<meta property="og:image:alt" content="&quot;Q&quot; on Topsoil">')
+            '<meta property="og:image:alt" content="&quot;Q&quot; on Dirtpile">')
 
     def test_places_and_styles_get_pages_with_their_own_preview(self):
         _, names = self.assemble()
         dist = self.w / "dist"
         page = (dist / "pages" / "place" / "Brisbane.html").read_text(encoding="utf-8")
-        self.assertIn("<title>Brisbane · Topsoil</title>", page)
+        self.assertIn("<title>Brisbane · Dirtpile</title>", page)
         self.assertIn(f'<meta property="og:url" content="{deploy.SITE_URL}/explore?place=Brisbane">', page)
         card = names["cards"]["place_Brisbane"]
         self.assertIn(f'<meta property="og:image" content="{deploy.SITE_URL}/cards/{card}">', page)
-        self.assertIn('<meta property="og:image:alt" content="Brisbane on Topsoil">', page)
+        self.assertIn('<meta property="og:image:alt" content="Brisbane on Dirtpile">', page)
         self.assertRegex(page, r'<meta name="description" content="\d+ artists from Brisbane, QLD on triple j')
         self.assertTrue((dist / "cards" / card).is_file())
         self.assertTrue((dist / "pages" / "place" / "QLD.html").is_file())
         state = (dist / "pages" / "place" / "QLD.html").read_text(encoding="utf-8")
-        self.assertIn("<title>Queensland · Topsoil</title>", state)
+        self.assertIn("<title>Queensland · Dirtpile</title>", state)
         self.assertEqual(names["group pages"], len(list((dist / "pages").rglob("*.html"))))
         # The site's own page and an artist's keep theirs.
         self.assertIn(f"{deploy.SITE_URL}/share.png", (dist / "index.html").read_text(encoding="utf-8"))
@@ -444,11 +444,11 @@ class DescribeTest(unittest.TestCase):
              "tags": ["indie", "jangle pop", "shoegaze", "fuzz", "lo fi", "surf"]}
         self.assertEqual(deploy.describe(a, ["Alpha", "Beta", "Gamma", "Delta"]),
                          "Indie / Rock artist from Brisbane, QLD. Tagged jangle pop, shoegaze, fuzz, lo fi. "
-                         "Sounds like Alpha, Beta and Gamma. Find more new local music on Topsoil.")
+                         "Sounds like Alpha, Beta and Gamma. Find more new local music on Dirtpile.")
 
     def test_sparse(self):
         self.assertEqual(deploy.describe({"genres": [], "region": "", "state": None, "tags": []}, ["Alpha"]),
-                         "Artist on triple j Unearthed. Sounds like Alpha. Find more new local music on Topsoil.")
+                         "Artist on triple j Unearthed. Sounds like Alpha. Find more new local music on Dirtpile.")
 
 
 class Recorder:
@@ -647,8 +647,8 @@ class UploadTest(DeployCase):
                 deploy.check_upload_inputs("user@host", deploy.DEFAULT_DIR, "20261220T101500", bad)
 
     def test_ordinary_inputs_pass(self):
-        for host in ("user@example.com", "jo.smith@host-1.example.com", "topsoil", "u_1@10.0.0.5"):
-            for remote in (deploy.DEFAULT_DIR, "public_html", "sites/topsoil.v2"):
+        for host in ("user@example.com", "jo.smith@host-1.example.com", "dirtpile", "u_1@10.0.0.5"):
+            for remote in (deploy.DEFAULT_DIR, "public_html", "sites/dirtpile.v2"):
                 deploy.check_upload_inputs(host, remote, "20261220T101500")
 
     def test_a_failed_command_stops_the_upload(self):
@@ -694,7 +694,7 @@ class UploadTest(DeployCase):
     def test_upload_needs_a_host(self):
         with mock.patch("sys.argv", ["deploy.py", "--upload"]), mock.patch.dict(os.environ, {}, clear=False), \
                 mock.patch.object(deploy, "upload") as up, contextlib.redirect_stdout(io.StringIO()):
-            os.environ.pop("TOPSOIL_SSH", None)
+            os.environ.pop("DIRTPILE_SSH", None)
             with self.assertRaises(SystemExit):
                 deploy.main()
         up.assert_not_called()

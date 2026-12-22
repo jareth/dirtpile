@@ -1,4 +1,4 @@
-"""Render tests for the Topsoil site: every main screen, at desktop and mobile sizes, in
+"""Render tests for the Dirtpile site: every main screen, at desktop and mobile sizes, in
 light and dark mode, screenshotted and compared with approved baselines.
 
     py tests/render.py                 render, check and compare with tests/render/baseline/
@@ -26,7 +26,7 @@ the live site, so the tests run offline.
 
 The browser is Microsoft Edge (part of Windows) or Chrome, headless, driven over the
 DevTools protocol with the standard library (a minimal WebSocket client below). Set
-TOPSOIL_BROWSER to use another Chromium-based browser.
+DIRTPILE_BROWSER to use another Chromium-based browser.
 
 Output goes to tests/render/output/: each screenshot, a diff image for each mismatch
 (changed pixels in red), and report.html to look through them side by side.
@@ -345,11 +345,11 @@ def write_report(results, real):
         notes = "".join(f"<li>{html.escape(n)}</li>" for n in r["notes"])
         rows.append(f'<section class="{status.lower()}"><h2>{status} · {html.escape(r["name"])}</h2>'
                     f'<ul>{notes}</ul><div class="imgs">{cells}</div></section>')
-    page = ("<!DOCTYPE html><meta charset=utf-8><title>Topsoil render tests</title><style>"
+    page = ("<!DOCTYPE html><meta charset=utf-8><title>Dirtpile render tests</title><style>"
             "body{font:14px system-ui;margin:2rem;background:#eee}section{background:#fff;padding:1rem;margin:0 0 1rem}"
             ".fail h2{color:#c00}.imgs{display:flex;gap:1rem;align-items:flex-start}figure{margin:0;flex:1;max-width:420px}"
             "img{width:100%;border:1px solid #ccc}</style>"
-            f"<h1>Topsoil render tests{' (real data)' if real else ''}</h1>"
+            f"<h1>Dirtpile render tests{' (real data)' if real else ''}</h1>"
             f"<p>{sum(r['ok'] for r in results)} of {len(results)} screenshots passed.</p>" + "".join(rows))
     (OUTPUT / "report.html").write_text(page, encoding="utf-8")
 
@@ -736,7 +736,7 @@ def main():
             data_dir = ROOT / "data"
             screens = real_screens()
         else:
-            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="topsoil-data-"))
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="dirtpile-data-"))
             with contextlib.redirect_stdout(io.StringIO()):
                 fixtures.build_site_data(tmp)
             data_dir = Path(tmp) / "data"

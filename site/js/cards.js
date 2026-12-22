@@ -48,6 +48,6 @@ export function relatedCard(r, me) {
   if (other) return { groups, html: card(other, why, groups) };
   return { groups, html: html`<div class="item"${groupsAttr(groups)}>${genreMark({ slug: String(target), genres: [], tags: [] })}
     <div><a class="name" href="${UNEARTHED + target}" target="_blank" rel="noopener">${name}</a></div>
-    <div class="place">not in Topsoil yet; opens Unearthed</div><div class="tags"></div><div class="act"></div>
+    <div class="place">not in Dirtpile yet; opens Unearthed</div><div class="tags"></div><div class="act"></div>
     <div class="why">${why}</div></div>` };
 }

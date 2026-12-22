@@ -1,11 +1,11 @@
-"""Publish the Topsoil site: assemble dist/ from site/ and the latest build, then upload
+"""Publish the Dirtpile site: assemble dist/ from site/ and the latest build, then upload
 it to the host over SSH.
 
     py deploy.py                       assemble dist/ and say what would be uploaded
     py deploy.py --upload              assemble dist/ and upload it
     py deploy.py --upload --host user@example.com --dir public_html/site
 
-The host and folder can also come from TOPSOIL_SSH and TOPSOIL_DIR. Uploading uses the
+The host and folder can also come from DIRTPILE_SSH and DIRTPILE_DIR. Uploading uses the
 ssh and scp that come with Windows (or any OpenSSH), with your SSH key: no password is
 stored or asked for here (ssh itself asks if it needs one).
 
@@ -69,8 +69,8 @@ RAW = common.RAW
 HOSTING = ROOT / "hosting"
 CARD_CACHE = cards.CACHE
 DIST = ROOT / "dist"
-DEFAULT_DIR = "public_html/site"  # the subdomain's folder on shared hosting
-SITE_URL = "https://topsoil.vanbone.com"  # for the artist pages' og:url and canonical link
+DEFAULT_DIR = "public_html/site"  # the site's folder on shared hosting
+SITE_URL = "https://dirtpile.au"  # for the artist pages' og:url and canonical link
 SLUG_RE = re.compile(r"[a-z0-9-]+")  # artist pages only for plain slugs (a few start with "-")
 KEEP_VERSIONS = 2  # data folders always kept, newest first, however old
 KEEP_DAYS = 7  # files a live page used stay this long after a deploy replaces them
@@ -258,7 +258,7 @@ def describe(artist, sounds_like):
         acts = sounds_like[:3]
         listed = ", ".join(acts[:-1]) + " and " + acts[-1] if len(acts) > 1 else acts[0]
         parts.append(f"Sounds like {listed}.")
-    parts.append("Find more new local music on Topsoil.")
+    parts.append("Find more new local music on Dirtpile.")
     return " ".join(parts)
 
 
@@ -306,8 +306,8 @@ def write_artist_pages(page, version, card_names):
         if not (isinstance(a["slug"], str) and SLUG_RE.fullmatch(a["slug"])):
             continue
         sounds = (details.get(a["slug"]) or {}).get("soundsLike") or []
-        text = share_page(page, f"{a['name']} · Topsoil", describe(a, sounds), f"{SITE_URL}/artist/{a['slug']}",
-                          f"{SITE_URL}/cards/{card_names[a['slug']]}", f"{a['name']} on Topsoil")
+        text = share_page(page, f"{a['name']} · Dirtpile", describe(a, sounds), f"{SITE_URL}/artist/{a['slug']}",
+                          f"{SITE_URL}/cards/{card_names[a['slug']]}", f"{a['name']} on Dirtpile")
         with open(out / f"{a['slug']}.html", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         n += 1
@@ -322,7 +322,7 @@ def write_group_pages(page, found, now, card_names):
         out.parent.mkdir(parents=True, exist_ok=True)
         title = groups.page_title(g)
         text = share_page(page, title, groups.describe(g, now), groups.explore_url(g["kind"], g["value"], SITE_URL),
-                          f"{SITE_URL}/cards/{card_names[name]}", f"{title.removesuffix(' · Topsoil')} on Topsoil")
+                          f"{SITE_URL}/cards/{card_names[name]}", f"{title.removesuffix(' · Dirtpile')} on Dirtpile")
         with open(out, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
     return len(found)
@@ -621,8 +621,8 @@ def retire_live(remote):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--upload", action="store_true", help="upload dist/ to the host")
-    ap.add_argument("--host", default=os.environ.get("TOPSOIL_SSH"), help="SSH destination, user@host")
-    ap.add_argument("--dir", default=os.environ.get("TOPSOIL_DIR", DEFAULT_DIR),
+    ap.add_argument("--host", default=os.environ.get("DIRTPILE_SSH"), help="SSH destination, user@host")
+    ap.add_argument("--dir", default=os.environ.get("DIRTPILE_DIR", DEFAULT_DIR),
                     help=f"site folder on the host, from your home folder (default {DEFAULT_DIR})")
     args = ap.parse_args()
     try:
@@ -631,7 +631,7 @@ def main():
             print("Not uploaded. To publish: py deploy.py --upload --host user@host")
             return
         if not args.host:
-            raise Abort("Give the SSH destination: --host user@host (or set TOPSOIL_SSH)")
+            raise Abort("Give the SSH destination: --host user@host (or set DIRTPILE_SSH)")
         upload(args.host, args.dir.rstrip("/"), version, names)
     except Abort as e:
         sys.exit(str(e))

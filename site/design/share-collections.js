@@ -55,7 +55,7 @@ const blockStyle = k => k.colour ? `--sc:${k.colour};--sc-ink:${k.colour === "#7
 const styleChips = (k, many) => html`${k.genres.slice(0, many).map(([g, x]) => html`<span class="chip genre">${icon(k, g)}${g}</span>`)}${
   k.tags.slice(0, 8).map(([t]) => html`<span class="chip">${t}</span>`)}`;
 const placeChips = k => k.places.slice(0, 8).map(([p]) => html`<span class="chip">${p}</span>`);
-const brand = html`<div class="brand"><i class="logo"></i>topsoil</div>`;
+const brand = html`<div class="brand"><i class="logo"></i>dirtpile</div>`;
 
 // E: the artist card's banner, with the collection's mark; styles, then fresh artists.
 function layoutE(k) {
