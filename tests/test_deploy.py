@@ -608,6 +608,17 @@ class UploadTest(DeployCase):
         self.assertTrue(tar_open.called)
         self.assertEqual(sorted(a for t, a in sent if t == "cards.tar"), sorted(names["cards"].values())[-2:])
 
+    def test_cards_message_tells_changed_from_new(self):
+        folder = deploy.DIST / "cards"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("a.2222222222.png", "-b.2222222222.png"):
+            (folder / name).write_bytes(b"x" * 1024 * 1024)
+        have = {"a.1111111111.png", "c.1111111111.png"}
+        self.assertEqual(deploy.cards_message(["a.2222222222.png", "-b.2222222222.png"], have, 3),
+                         "share cards: uploading 2 of 3 (2.0 MB): 1 changed, 1 new; 1 already on the host")
+        self.assertEqual(deploy.cards_message([], have, 3),
+                         "share cards: uploading 0 of 3 (0.0 MB): 0 changed, 0 new; 3 already on the host")
+
     def test_existing_data_folder_is_not_reuploaded(self):
         cmds, version, _ = self.upload(have=True)
         self.assertFalse(any(f"{version}.part" in " ".join(c) for c in cmds))

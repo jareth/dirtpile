@@ -498,6 +498,16 @@ def run(cmd, capture=False):
     return r.stdout if capture else ""
 
 
+def cards_message(new, have, total):
+    """How many share cards go up, always said, so a deploy that renames them all
+    unexpectedly shows: "changed" ones replace a card the host has under another hash."""
+    on_host = {n.rsplit(".", 2)[0] for n in have}
+    changed = sum(n.rsplit(".", 2)[0] in on_host for n in new)
+    size = sum((DIST / "cards" / n).stat().st_size for n in new) / 1024 / 1024
+    return (f"share cards: uploading {len(new)} of {total} ({size:.1f} MB): {changed} changed, "
+            f"{len(new) - changed} new; {total - len(new)} already on the host")
+
+
 def upload(host, remote, version, names):
     ssh, scp = shutil.which("ssh"), shutil.which("scp")
     if not (ssh and scp):
@@ -538,8 +548,8 @@ def upload(host, remote, version, names):
         with open(manifest, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(n + "\n" for n in in_use))
         run([scp, "-q", str(manifest), f"{host}:{remote}/cards.txt.part"])
+        print(cards_message(new, have, len(in_use)))
         if new:
-            print(f"uploading {len(new)} preview images ({len(in_use) - len(new)} already there)")
             archive = Path(tmp) / "cards.tar"
             with tarfile.open(archive, "w") as tar:
                 for n in new:

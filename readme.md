@@ -818,7 +818,10 @@ needed).
     it drew.
   - Upload: only images the host lacks (one archive), before the artist pages; a list
     of the images in use goes up too, and the rest are deleted after the swap. About
-    48 KB each, 375 MB for every artist (21 Dec).
+    48 KB each, 375 MB for every artist (21 Dec). Each upload says how many go up, split
+    into changed (the host has that card under another hash) and new. Nearly all of them
+    changed means something renamed every card: any edit to the files that draw them
+    does, including all of `style.css`, even if the images look the same.
   - `py cards.py <slug> ...` draws some to `data/cards/preview/` to look at; so do
     `place:Brisbane`, `place:VIC` and `"style:hip hop"`.
   - `headless.py` holds the browser driver and local server, shared with the render
