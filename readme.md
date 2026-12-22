@@ -102,3 +102,9 @@ out `--host` and `--dir`.
 
 How the data is structured, how artists are ranked and related, and why things are the way
 they are: [project-history.md](project-history.md).
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The fonts in `site/fonts/` have their own
+(SIL Open Font License, beside them). The licence doesn't cover any data you crawl, which
+belongs to the ABC and the artists.
