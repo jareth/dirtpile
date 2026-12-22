@@ -1,5 +1,5 @@
 """Link-preview images: one 1200x630 PNG per artist page, and one per place or style
-(groups.py), drawn by a headless Edge or Chrome from site/cards/card.html (readme,
+(groups.py), drawn by a headless Edge or Chrome from site/cards/card.html (project-history.md,
 Design: share cards).
 
 deploy.py calls draw(). Images are kept in data/cards/ between deploys, each named

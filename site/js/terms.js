@@ -1,5 +1,5 @@
 // Terms of use and privacy: plain text, linked from the footer. Changes here are terms
-// changes: update UPDATED (and readme, Design) with them.
+// changes: update UPDATED (and project-history.md, Design) with them.
 import { site } from "./data.js";
 import { html, setHTML } from "./html.js";
 import { setTitle, view } from "./router.js";

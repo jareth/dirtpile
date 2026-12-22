@@ -11,7 +11,7 @@ Usage:
   py build.py --show SLUG     print one artist's document and related links
 
 The index never contains fans' names, review text or star ratings. An artist-to-artist
-review link names both artists and nothing else (see readme, Reviews).
+review link names both artists and nothing else (see project-history.md, Reviews).
 """
 
 import argparse

@@ -39,7 +39,7 @@ Commands (network ones wait 15s+ between requests):
 Common options: --contact EMAIL_OR_URL (added to the User-Agent), --delay SECONDS
 (min 15), --limit N, --max-hours H.
 
-Output (raw, as the site provides it; see readme.md):
+Output (raw, as the site provides it; see project-history.md):
     data/raw/sitemap/<timestamp>.json             episode URLs from the sitemap
     data/raw/homepage/<timestamp>.json            homepage sections (tracks, latest reviews)
     data/raw/episodes/<program>/<id>.json         episode page content and tracklist

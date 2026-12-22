@@ -184,7 +184,7 @@ class SiteFilesTest(BuildCase):
         self.assertEqual(sum(self.home["states"].values()), 65)
 
     def test_nothing_private_is_published(self):
-        """No fans' names, review text or ratings reach the site (readme, Reviews)."""
+        """No fans' names, review text or ratings reach the site (project-history.md, Reviews)."""
         text = "".join(p.read_text(encoding="utf-8") for p in self.out.rglob("*.json"))
         for leak in ("Test Listener", "Lovely.", '"rating"', '"body"', "u-fan-"):
             self.assertNotIn(leak, text)

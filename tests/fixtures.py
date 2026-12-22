@@ -1,7 +1,7 @@
 """A small, invented raw dataset shared by the unit tests and the render tests.
 
 Every name here is made up: no real artists, reviewers or review text. The shapes follow
-the raw files the crawler saves (see readme, and data/raw/*): artist records with
+the raw files the crawler saves (see project-history.md, and data/raw/*): artist records with
 pageProps, history files, homepage snapshots and episode pages.
 
     write_raw(root)     writes root/data/raw/... and returns the slugs written

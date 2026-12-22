@@ -216,7 +216,7 @@ def published_strings(version):
 
 def check_privacy(version, raw=None):
     """Stop if fans' IDs, review IDs or review text appear anywhere in the build, or a
-    linked-only artist (stub) is a slug never seen as an artist (readme, Reviews)."""
+    linked-only artist (stub) is a slug never seen as an artist (project-history.md, Reviews)."""
     m = private_markers(raw or RAW)
     if not m["artists_saved"]:
         raise Abort(f"Not deploying: no raw artist files in {raw or RAW} to check the build against.")

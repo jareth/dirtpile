@@ -49,7 +49,7 @@ def host_csp(path=HTACCESS):
 def host_gzip_types(path=HTACCESS):
     """The content types the host gzips (mod_deflate in hosting/.htaccess). Gzip also
     makes local loads steadier: on the dev machine, antivirus web scanning cuts off some
-    local HTTP transfers partway, more often the more bytes they carry (readme, Site)."""
+    local HTTP transfers partway, more often the more bytes they carry (project-history.md, Code notes)."""
     with open(path, encoding="utf-8") as f:
         m = re.search(r"^\s*AddOutputFilterByType DEFLATE (.+)$", f.read(), re.M)
     if not m:

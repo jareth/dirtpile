@@ -33,7 +33,7 @@ class LoadError extends Error {
 // up once no bytes have arrived for that long, so a stalled transfer is tried again within
 // seconds, while a slow one that keeps moving is left to finish. (On the dev machine,
 // antivirus web scanning cuts local transfers off partway and holds them for about 20
-// seconds: readme, Site.)
+// seconds: project-history.md, Code notes.)
 export async function getJSON(url, { tries = 3, idle = 6000 } = {}) {
   for (let i = 1; ; i++) {
     const stop = new AbortController();

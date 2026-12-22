@@ -1,4 +1,4 @@
-"""The explore page's rules, written again in Python from the readme and the comments in
+"""The explore page's rules, written again in Python from project-history.md and the comments in
 site/js (explore.js, model.js), so the render suite can check the page's results against
 them (review: test gaps, site logic). They pinned down what the explore list shows, in
 what order, before app.js was split into modules (K2), and still do.

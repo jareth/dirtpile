@@ -1,5 +1,5 @@
 """Places and styles: the explore links that get their own link preview, like the artist
-pages do (readme, Hosting: link previews).
+pages do (project-history.md, Hosting: link previews).
 
 A group is one explore list: a state (/explore?place=VIC), a region (place=Brisbane) or
 a style with STYLE_MIN artists or more (style=shoegaze). Each gets a share card (layout H
