@@ -69,7 +69,6 @@ RAW = common.RAW
 HOSTING = ROOT / "hosting"
 CARD_CACHE = cards.CACHE
 DIST = ROOT / "dist"
-DEFAULT_DIR = "public_html/site"  # the site's folder on shared hosting
 SITE_URL = "https://dirtpile.au"  # for the artist pages' og:url and canonical link
 SLUG_RE = re.compile(r"[a-z0-9-]+")  # artist pages only for plain slugs (a few start with "-")
 KEEP_VERSIONS = 2  # data folders always kept, newest first, however old
@@ -481,7 +480,7 @@ def check_upload_inputs(host, remote, version, js_folder="js/0000000000"):
     segments = remote.split("/") if isinstance(remote, str) else [""]
     if not all(REMOTE_SEGMENT_RE.fullmatch(seg) and seg not in (".", "..") for seg in segments):
         problems.append(f"remote folder {remote!r}: expected a folder under your home folder, "
-                        f"like {DEFAULT_DIR} (no '..', '~', spaces or a leading '/')")
+                        "like public_html/site (no '..', '~', spaces or a leading '/')")
     if not (isinstance(version, str) and VERSION_RE.fullmatch(version)):
         problems.append(f"data version {version!r}: expected a build folder name like 20261220T101500")
     if not (isinstance(js_folder, str) and JS_FOLDER_RE.fullmatch(js_folder)):
@@ -622,8 +621,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--upload", action="store_true", help="upload dist/ to the host")
     ap.add_argument("--host", default=os.environ.get("DIRTPILE_SSH"), help="SSH destination, user@host")
-    ap.add_argument("--dir", default=os.environ.get("DIRTPILE_DIR", DEFAULT_DIR),
-                    help=f"site folder on the host, from your home folder (default {DEFAULT_DIR})")
+    ap.add_argument("--dir", default=os.environ.get("DIRTPILE_DIR"),
+                    help="site folder on the host, from your home folder, like public_html/site")
     args = ap.parse_args()
     try:
         version, names = assemble()
@@ -632,6 +631,8 @@ def main():
             return
         if not args.host:
             raise Abort("Give the SSH destination: --host user@host (or set DIRTPILE_SSH)")
+        if not args.dir:
+            raise Abort("Give the site folder on the host: --dir public_html/site (or set DIRTPILE_DIR)")
         upload(args.host, args.dir.rstrip("/"), version, names)
     except Abort as e:
         sys.exit(str(e))

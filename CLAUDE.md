@@ -34,7 +34,7 @@ the user's say-so.
   http://127.0.0.1:8765/ (it serves site/ and data/build/ like the host does).
 - `deploy.py`: assembles `dist/` (site with hashed file names, `hosting/` files, latest
   build, all of it less comments, a copy of the page per artist (`artist/<slug>.html`) and per place and style
-  (`pages/`) for link previews, each with its share card) and uploads it over SSH (`--upload --host user@host`). Never upload without
+  (`pages/`) for link previews, each with its share card) and uploads it over SSH (`--upload --host user@host --dir <folder>`). Never upload without
   the user asking: it publishes to the public site.
 - `uncomment.py`: strips comments from the site's HTML, CSS and JS at deploy (the public
   site shows no notes on the project's scripts or setup).

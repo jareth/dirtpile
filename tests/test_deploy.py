@@ -644,11 +644,11 @@ class UploadTest(DeployCase):
         """The folder name goes unquoted into find ... -exec rm -rf on the host."""
         for bad in ("js/../..", "js/abc", "js/0123456789; rm -rf ~", "0123456789", "js/0123456789/", None):
             with self.assertRaises(Abort):
-                deploy.check_upload_inputs("user@host", deploy.DEFAULT_DIR, "20261220T101500", bad)
+                deploy.check_upload_inputs("user@host", "public_html/site", "20261220T101500", bad)
 
     def test_ordinary_inputs_pass(self):
         for host in ("user@example.com", "jo.smith@host-1.example.com", "dirtpile", "u_1@10.0.0.5"):
-            for remote in (deploy.DEFAULT_DIR, "public_html", "sites/dirtpile.v2"):
+            for remote in ("public_html/site", "public_html", "sites/dirtpile.v2"):
                 deploy.check_upload_inputs(host, remote, "20261220T101500")
 
     def test_a_failed_command_stops_the_upload(self):
@@ -689,6 +689,18 @@ class UploadTest(DeployCase):
         with mock.patch("sys.argv", ["deploy.py"]), mock.patch.object(deploy, "upload") as up, \
                 contextlib.redirect_stdout(io.StringIO()):
             deploy.main()
+        up.assert_not_called()
+
+    def test_upload_needs_a_folder(self):
+        """No default: a wrong guess would publish into some other folder on the host."""
+        with mock.patch("sys.argv", ["deploy.py", "--upload", "--host", "user@host"]), \
+                mock.patch.dict(os.environ, {}, clear=False), \
+                mock.patch.object(deploy, "assemble", return_value=("20261220T101500", {})), \
+                mock.patch.object(deploy, "upload") as up, contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("DIRTPILE_DIR", None)
+            with self.assertRaises(SystemExit) as e:
+                deploy.main()
+        self.assertIn("DIRTPILE_DIR", str(e.exception))
         up.assert_not_called()
 
     def test_upload_needs_a_host(self):
