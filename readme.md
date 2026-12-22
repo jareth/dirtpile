@@ -646,7 +646,7 @@ py crawl.py artists --max-hours 8 --contact you@example.com
 py crawl.py status
 
 py build.py                               # then: py serve.py, and open http://127.0.0.1:8765/
-py deploy.py --upload --host user@host    # publish (see Hosting)
+py deploy.py --upload --host user@host --dir public_html/site    # publish (see Hosting)
 ```
 
 A problem that ends a command (a missing sitemap, a build deploy.py won't publish, a
@@ -756,8 +756,8 @@ on the user's existing shared hosting (Apache, SSH). Rejected: Cloudflare Pages 
 already paid for); Datasette and a search server (the static site already does what's
 needed).
 
-- **Publishing:** crawl, then `py build.py`, then `py deploy.py --upload --host user@host`
-  (or set `DIRTPILE_SSH`). deploy.py assembles `dist/` (the site with styles renamed by a
+- **Publishing:** crawl, then `py build.py`, then `py deploy.py --upload --host user@host
+  --dir <folder>` (or set `DIRTPILE_SSH` and `DIRTPILE_DIR`). deploy.py assembles `dist/` (the site with styles renamed by a
   hash of their contents and the modules in `js/<hash>/`, a folder named by a hash of
   them all, so their relative imports work unchanged, `hosting/.htaccess` and `robots.txt`, and the
   latest build's data), checks that the data has only the fields the site publishes,
@@ -766,7 +766,8 @@ needed).
   renamed), hashed files, home.json, index.html. The host keeps the newest two data
   folders, and drops older data folders, hashed files and module folders a week after
   they stopped being live (never the live ones; see Caching for why).
-  The site folder on the host comes from `--dir` or `DIRTPILE_DIR`.
+  The site folder on the host comes from `--dir` or `DIRTPILE_DIR`
+  (no default, 23 Dec: this repo doesn't name it).
   Before any ssh or scp call, deploy.py checks its inputs, because they go unquoted
   into remote commands that include `rm -rf` (added 20 Dec): the data version must be a
   build folder name, `--dir` a plain folder under the home folder (no `..`, `~`, spaces or
