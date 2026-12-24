@@ -608,6 +608,13 @@ on the user's existing shared hosting (Apache, SSH). Rejected: Cloudflare Pages 
 already paid for); Datasette and a search server (the static site already does what's
 needed).
 
+- **Old address (24 Dec):** the first subdomain redirects (301) to the same page on
+  dirtpile.au, by a rule in `hosting/.htaccess`. A redirect set in the host's control panel
+  didn't last, probably because it goes in the live `.htaccess`, which each deploy replaces.
+- **Cloudflare's blocked script (24 Dec):** the host puts dirtpile.au behind Cloudflare,
+  which adds an inline bot-detection script to each page. The CSP blocks it, with one
+  console error per page load. Harmless; its contents change every time, so no hash can
+  allow it, and `'unsafe-inline'` isn't worth it.
 - **Publishing:** crawl, then `py build.py`, then `py deploy.py --upload --host user@host
   --dir <folder>` (or set `DIRTPILE_SSH` and `DIRTPILE_DIR`). deploy.py assembles `dist/` (the site with styles renamed by a
   hash of their contents and the modules in `js/<hash>/`, a folder named by a hash of

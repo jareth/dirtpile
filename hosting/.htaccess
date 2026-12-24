@@ -6,6 +6,14 @@ DirectoryIndex index.html
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
+  # The site's old address (its working name, Topsoil) goes to the same page here. Only
+  # that name is matched, so this can never loop on dirtpile.au. Not /data/: pages cached
+  # or open from the old address may only load their data from there (the CSP below). Not
+  # /.well-known/: the old name's certificate renewals are checked there.
+  RewriteCond %{HTTP_HOST} ^topsoil\. [NC]
+  RewriteCond %{REQUEST_URI} !^/(data|\.well-known)/
+  RewriteRule ^ https://dirtpile.au%{REQUEST_URI} [L,R=301]
+
   # HTTPS only (HSTS below makes browsers remember it).
   RewriteCond %{HTTPS} off
   RewriteCond %{HTTP:X-Forwarded-Proto} !https

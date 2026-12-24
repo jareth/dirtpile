@@ -726,6 +726,15 @@ class HostingTest(unittest.TestCase):
         self.assertIn("<If \"%{REQUEST_URI} == '/data/build/home.json'\">\n"
                       "    Header set Cache-Control \"no-cache\"", ht)
 
+    def test_htaccess_redirects_the_old_address(self):
+        ht = (ROOT / "hosting" / ".htaccess").read_text(encoding="utf-8")
+        rule = ("RewriteCond %{HTTP_HOST} ^topsoil\\. [NC]\n"
+                "  RewriteCond %{REQUEST_URI} !^/(data|\\.well-known)/\n"
+                f"  RewriteRule ^ {deploy.SITE_URL}%{{REQUEST_URI}} [L,R=301]")
+        self.assertIn(rule, ht)
+        # Before the others: one hop from http://, and before paths are rewritten to files.
+        self.assertEqual(ht.index("RewriteCond"), ht.index(rule))
+
     def test_htaccess_serves_precompressed_data(self):
         ht = (ROOT / "hosting" / ".htaccess").read_text(encoding="utf-8")
         rule = "RewriteRule ^data/build/\\d{8}T\\d{6}/.+\\.json$ $0.gz [L]"
