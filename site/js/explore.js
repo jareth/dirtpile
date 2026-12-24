@@ -15,7 +15,7 @@ const sorters = {
   upload: (x, y) => (y.a.latestUpload || "").localeCompare(x.a.latestUpload || ""),
   played: (x, y) => (y.a.lastPlayed || "").localeCompare(x.a.lastPlayed || ""),
   plays: (x, y) => y.a.plays - x.a.plays,
-  reviews: (x, y) => y.a.reviews - x.a.reviews,
+  reviews: (x, y) => (y.a.lastReviewed || "").localeCompare(x.a.lastReviewed || ""),
 };
 const RECENTS = [["90", "3 months"], ["180", "6 months"], ["365", "a year"]];
 
@@ -72,7 +72,7 @@ export function renderExplore(q, saved = {}) {
       html`<option value="${r.region}" ${region === r.region && headState === st ? "selected" : ""}>${r.region}${r.aliases.length ? " / " + r.aliases[0] : ""}</option>`)
   }</optgroup>`);
   const sorts = [["fresh", terms.length ? "best match, freshest first" : "freshest first"], ["upload", "newest upload first"],
-    ["played", "recently played first"], ["plays", "most played first"], ["reviews", "most reviewed first"]];
+    ["played", "recently played first"], ["plays", "most played first"], ["reviews", "recently reviewed first"]];
   const option = (v, label, on) => html`<option value="${v}" ${on ? "selected" : ""}>${label}</option>`;
   // Filters set behind "More filters" show as chips, so nothing set is ever out of sight.
   const extras = [
@@ -96,7 +96,7 @@ export function renderExplore(q, saved = {}) {
         match fully; styles suggested by the artists they say they sound like count for less.</p>
       <p>The <span class="fresh">fresh</span> label means an upload in the last 45 days or several reviews in
         the last few weeks. The other sorts each order by one thing: latest upload, last radio play, total
-        plays or total reviews. Activity is counted up to the last update, ${home.builtAt.slice(0, 10)}.</p>
+        plays or latest review. Activity is counted up to the last update, ${home.builtAt.slice(0, 10)}.</p>
     </div>
     <div class="filters">
       <div class="bar">

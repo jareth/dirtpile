@@ -87,7 +87,7 @@ def expected(core, now, query):
         "upload": lambda r: r[0]["latestUpload"] or "",
         "played": lambda r: r[0]["lastPlayed"] or "",
         "plays": lambda r: r[0]["plays"],
-        "reviews": lambda r: r[0]["reviews"],
+        "reviews": lambda r: r[0]["lastReviewed"] or "",
     }
     if sort in keys:  # newest or most first; ties keep build order, as Array.sort does
         rows.sort(key=keys[sort], reverse=True)

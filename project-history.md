@@ -521,6 +521,8 @@ Mockups are in `site/design/`
     An "i" button beside it (21 Dec) opens a panel under the heading explaining
     freshest first, the double weight of style match, the fresh label and the other
     sorts, after testers asked how the list was ordered. It stays open while filters change.
+    The reviews sort goes by latest review (24 Dec): by total reviews it always showed
+    the oldest artists. Its URL is still `sort=reviews`, so old links work.
   - 50 artists at a time (`PAGE_SIZE` in site/js/explore.js), with "Show 50 more" rather than
     loading on scroll, so the footer stays reachable. Back returns to the same spot,
     with the same number shown (scroll position and count kept in history.state).
