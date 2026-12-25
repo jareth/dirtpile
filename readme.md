@@ -72,6 +72,9 @@ The tests are offline and use invented artists. After an intended change to the 
 look, check `tests/render/output/report.html`, then accept it with
 `py tests/render.py --update`.
 
+GitHub runs everything on each pull request. If it fails, the run's `render-report`
+download has the screenshots.
+
 ## Publish
 
 To publish your own copy, first change the site's details: `SITE_URL` in `deploy.py`, the
