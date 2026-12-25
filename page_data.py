@@ -19,11 +19,13 @@ import re
 
 from common import ARTIST_URL_RE, is_slug
 
+# Script tags as a browser reads them: any case, and anything up to the ">" in the closing
+# tag. These only find data; nothing here filters or runs a page's scripts.
 NEXT_DATA_RE = re.compile(
-    r'<script id="__NEXT_DATA__" type="application/json"[^>]*>(.*?)</script>',
-    re.DOTALL,
+    r'<script id="__NEXT_DATA__" type="application/json"[^>]*>(.*?)</script\b[^>]*>',
+    re.DOTALL | re.IGNORECASE,
 )
-SCRIPT_RE = re.compile(r"<script[^>]*>(.*?)</script>", re.DOTALL)
+SCRIPT_RE = re.compile(r"<script\b[^>]*>(.*?)</script\b[^>]*>", re.DOTALL | re.IGNORECASE)
 FLIGHT_PUSH_RE = re.compile(r"^\s*self\.__next_f\.push\((\[.*\])\)\s*;?\s*$", re.DOTALL)
 DEPLOYMENT_RE = re.compile(r'<html[^>]*\bdata-dpl-id="([^"]+)"')
 ROW_ID_RE = re.compile(rb"([0-9a-f]+):")
@@ -139,6 +141,27 @@ def resolve_refs(value, parsed, _depth=0):
     return value
 
 
+def missing_rows(value, rows, parsed):
+    """Ids of the rows that `value` needs, directly or through other rows, but that never
+    arrived or aren't whole JSON: part of the page was lost. Rows of other kinds (text,
+    imports) count as arrived."""
+    missing, seen, stack = set(), set(), [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, dict):
+            stack.extend(v.values())
+        elif isinstance(v, list):
+            stack.extend(v)
+        elif isinstance(v, str) and (m := REF_RE.match(v)) and m.group(1) not in seen:
+            row_id = m.group(1)
+            seen.add(row_id)
+            if row_id in parsed:
+                stack.append(parsed[row_id])
+            elif rows.get(row_id, "{")[:1] in ("{", "[", '"'):
+                missing.add(row_id)
+    return missing
+
+
 def _find_dict_with(obj, key):
     """Depth-first search for the first dict that has `key`."""
     stack = [obj]
@@ -169,7 +192,9 @@ def find_props(html, key):
 
     meta has "format" ("next_data" or "rsc") and "buildId" (Pages Router build id)
     or "deploymentId" (App Router data-dpl-id), for recording in the raw file.
-    Raises PageFormatError if the page has no known format or no such props.
+    Raises PageFormatError if the page has no known format or no such props, or if part
+    of the props' data is missing (a page cut short, say): a half-read page must not be
+    saved over a good record.
     """
     fmt = detect_format(html)
     if fmt == "next_data":
@@ -177,11 +202,15 @@ def find_props(html, key):
         props = _find_dict_with(data["props"]["pageProps"], key)
         meta = {"format": fmt, "buildId": data.get("buildId")}
     elif fmt == "rsc":
-        parsed = parse_rows(flight_rows(flight_payload(html)))
+        rows = flight_rows(flight_payload(html))
+        parsed = parse_rows(rows)
         props = None
         for row_id in parsed:  # rows keep payload order
             found = _find_dict_with(parsed[row_id], key)
             if found is not None:
+                if missing := missing_rows(clean_page_props(found), rows, parsed):
+                    raise PageFormatError(f'Part of the "{key}" data is missing from the page '
+                                          f"(rows {', '.join(sorted(missing))}).")
                 props = resolve_refs(found, parsed)
                 break
         dpl = DEPLOYMENT_RE.search(html)

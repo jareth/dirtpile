@@ -299,6 +299,10 @@ Tags that just repeat a genre (metal, indie) are left to the genre overlap.
 - `history.py`: the per-artist fetch history (see "Recrawls and history").
 - `report.py`: summarises the raw files into `data/report.md` (reviews by their shape
   only: keys and reviewer types, never text, names or IDs).
+- **Half-read pages (26 Dec):** a page whose data refers to a row that never arrived (cut
+  short, or a script tag we couldn't read) is a failed page, so the saved record stays.
+  Before, the reference was left as text ("$6" for the tracks), which could stop the
+  crawl or be saved as data. None of the 7,860 saved artist and homepage files had one.
 - `page_data.py`: pulls the embedded JSON out of a page in either Next.js format
   (`find_props(html, key)`), plus artist/episode extraction and `artist_slugs()` for
   finding linked artists.
