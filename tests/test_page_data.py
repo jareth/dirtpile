@@ -54,15 +54,55 @@ class RscTest(unittest.TestCase):
             pd.extract_episode(bad)
 
     def test_malformed_rows_are_skipped(self):
-        """A row that isn't JSON, a text row cut short, and a reference to a row that
-        never came: the rest of the page still reads, and the dangling reference stays
-        as text rather than failing the page."""
+        """A row that isn't JSON and a text row cut short, neither needed by the artist's
+        data: the rest of the page still reads."""
         payload = ('zz{{{ not a row\n'
-                   '0:{"profile":{"slug":"moss-arcade","tracks":"$9"}}\n'
+                   '0:{"profile":{"slug":"moss-arcade","tracks":[]}}\n'
                    '5:{not json\n'
                    '3:T20,cut sho')
         props, _ = pd.extract_artist(rsc_page(payload), "moss-arcade")
-        self.assertEqual(props["profile"], {"slug": "moss-arcade", "tracks": "$9"})
+        self.assertEqual(props["profile"], {"slug": "moss-arcade", "tracks": []})
+
+    # An artist page in four chunks, one row each: element, profile, reviews, tracks.
+    ROWS = ('0:["$","$L1",null,{"profile":"$4","reviewsOnArtist":"$5"}]\n',
+            '4:{"slug":"moss-arcade","tracks":"$6"}\n',
+            '5:{"reviews":[{"id":"r1"}]}\n',
+            '6:[{"title":"Low Tide"}]\n')
+    WHOLE = {"profile": {"slug": "moss-arcade", "tracks": [{"title": "Low Tide"}]},
+             "reviewsOnArtist": {"reviews": [{"id": "r1"}]}}
+
+    def test_script_tags_in_any_form_browsers_accept(self):
+        page = rsc_page(*self.ROWS)
+        for old, new in (("script", "SCRIPT"), ("</script>", "</script >"), ("</script>", "</script\n x>"),
+                         ("<script>", '<script nonce="n">'), ("<body>", "<body><script>other()</script>")):
+            with self.subTest(new):
+                html = page.replace(old, new)
+                self.assertNotEqual(html, page)
+                self.assertEqual(pd.extract_artist(html, "moss-arcade")[0], self.WHOLE)
+
+    def test_half_read_page_is_an_error(self):
+        """Whichever piece is lost, the page fails rather than being saved with "$6" for
+        its tracks; the crawler then counts it as failed and keeps the old record."""
+        for lost in range(len(self.ROWS)):
+            with self.subTest(lost=lost), self.assertRaises(pd.PageFormatError):
+                pd.extract_artist(rsc_page(*self.ROWS[:lost], *self.ROWS[lost + 1:]), "moss-arcade")
+        whole = rsc_page(*self.ROWS)
+        with self.assertRaises(pd.PageFormatError):  # cut off part way
+            pd.extract_artist(whole[:whole.index("Low Tide")], "moss-arcade")
+        with self.assertRaises(pd.PageFormatError) as e:  # the row came, but not all of it
+            pd.extract_artist(rsc_page(*self.ROWS[:3], '6:[{"title":"Lo'), "moss-arcade")
+        self.assertIn("rows 6", str(e.exception))
+
+    def test_only_real_references_count_as_missing(self):
+        """A song called "$25" arrives as "$$25"; components, dates and text rows aren't
+        JSON rows; and config that is never saved can't fail a page."""
+        payload = ('0:{"profile":{"slug":"moss-arcade","title":"$$25","a":"$undefined","b":"$L99","c":"$D2026",'
+                   '"d":"$7"},"searchConfig":"$98"}\n7:T2,hi')
+        rows = pd.flight_rows(payload)
+        props, _ = pd.find_props(rsc_page(payload), "profile")
+        self.assertEqual(props["profile"]["title"], "$25")
+        self.assertEqual(pd.missing_rows({"a": "$98", "b": ["$@97"]}, rows, pd.parse_rows(rows)), {"97", "98"})
+        self.assertEqual(pd.missing_rows("$1", {"1": '"$1"'}, {"1": "$1"}), set())  # a cycle ends
 
     def test_ref_cycles_stop(self):
         parsed = {"1": "$1"}
