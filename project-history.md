@@ -829,6 +829,11 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   (`.claude/settings.json`: a failure keeps Claude working until fixed, but a failure
   Claude couldn't change is shown instead of looping) and as the git pre-commit hook
   (`.githooks/pre-commit`; after a fresh clone, `git config core.hooksPath .githooks`).
+- **On GitHub (added 26 Dec):** `.github/workflows/tests.yml` runs `tests/run.py --all` on
+  every pull request and on main. It runs on Windows with Edge, as the baselines were
+  taken there and other systems draw text differently, and on Python 3.12, the oldest
+  version supported. If it fails, the run's `render-report` download has the screenshots:
+  open `output/report.html` in it.
 - **Lint (added 21 Dec, review Q8):** ruff, dev only like coverage.py, checks the Python
   for unused imports and names, undefined names, style errors and common bugs
   (pyflakes, pycodestyle and bugbear rules, set in `pyproject.toml`): `py -m ruff check`,
