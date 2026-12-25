@@ -621,10 +621,20 @@ needed).
   them all, so their relative imports work unchanged, `hosting/.htaccess` and `robots.txt`, and the
   latest build's data), checks that the data has only the fields the site publishes,
   and uploads over SSH with the user's key (Windows' ssh and scp; no password stored).
-  Upload order keeps the live site whole: new data folder (temporary name, then
-  renamed), hashed files, home.json, index.html. The host keeps the newest two data
+  Upload order keeps the live site whole: new data folder, hashed files and images,
+  home.json, index.html, page folders. The host keeps the newest two data
   folders, and drops older data folders, hashed files and module folders a week after
   they stopped being live (never the live ones; see Caching for why).
+  **One archive (26 Dec):** an upload is three connections: ask the host what it has, send
+  one `.tar.gz` of what it lacks, unpack it into `deploy.part/` and swap it in. Before, it
+  took about 20 connections (a passphrase prompt each) and sent about 64 MB however little
+  had changed: the page copies in uncompressed archives (47 MB) and the data as 516
+  separate files (15 MB), each costing scp several round trips. Now about 7 MB: the page
+  copies compress to 1.3 MB, and only the data's `.gz` files go up (3.3 MB), the host
+  making the `.json` files from them. A damaged or cut-off archive fails to unpack, before
+  anything live changes. Not done: skipping detail files that haven't changed. It would
+  save up to 2.6 MB when no artist is added, but related artists are stored by row
+  number, so one new artist changes all 256 files.
   The site folder on the host comes from `--dir` or `DIRTPILE_DIR`
   (no default, 23 Dec: this repo doesn't name it).
   Before any ssh or scp call, deploy.py checks its inputs, because they go unquoted
@@ -656,8 +666,8 @@ needed).
   shows (genres, place, up to 4 tags, the first 3 Sounds Like acts; nothing dated, no
   review text), `og:url` and a canonical link. `.htaccess` serves it for `/artist/<slug>`
   when it exists (plain slugs only, `[a-z0-9-]+`, as deploy.py's `SLUG_RE`), and
-  index.html otherwise; serve.py `--dist` does the same. They go up as one tar archive,
-  unpacked into `artist.part` and swapped in with index.html (about 7,800 files, 30 MB).
+  index.html otherwise; serve.py `--dist` does the same. They go up in the deploy's
+  archive and are swapped in with index.html (about 7,800 files, 30 MB).
   The site's own pages use one Dirtpile card, `site/share.png` (1200x630), drawn from
   `site/design/share-card.html` by `py tools/share_card.py`. Explore links with more
   than one place or style in them keep it. After the first upload, check
@@ -677,7 +687,7 @@ needed).
     minutes for all 7,774 (21 Dec), after a design change. They load the page one at a time,
     as the local server stalls when several load at once. A run that stops keeps what
     it drew.
-  - Upload: only images the host lacks (one archive), before the artist pages; a list
+  - Upload: only images the host lacks, in place before the artist pages; a list
     of the images in use goes up too, and the rest are deleted after the swap. About
     48 KB each, 375 MB for every artist (21 Dec). Each upload says how many go up, split
     into changed (the host has that card under another hash) and new. Nearly all of them
@@ -783,7 +793,8 @@ Two suites, both standard library only, both fully offline (fonts are self-hoste
   `test_build.py` (each build stage on its own, normalising, related artists, the site
   files, deterministic builds, links, an empty build, unreadable raw files),
   `test_common.py` (the shared helpers), `test_uncomment.py` (comment stripping), `test_deploy.py` (dist/ layout, the publishing and privacy
-  guards, upload order, input checks, cleanup), `test_serve.py` (paths, traversal,
+  guards, upload order, input checks, cleanup, and the remote
+  commands run for real in a local folder, if bash is there), `test_serve.py` (paths, traversal,
   `--dist`, the CSP, `.js` sent as JavaScript), `test_site_js.py` (modules preloaded,
   imports, HTML written only through `html.js`) and `test_report.py`.
 - **Render tests** (`py tests/render.py`, about a minute): 8 screens (home, home with

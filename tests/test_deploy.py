@@ -1,5 +1,6 @@
 """deploy.py: assembling dist/, the publishing guard, and the upload order. ssh and scp
-are never run: subprocess is replaced with a recorder."""
+are never run: subprocess is replaced with a recorder, or with a local shell standing in
+for the host (HostTest)."""
 import contextlib
 import gzip
 import io
@@ -7,6 +8,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -457,11 +460,15 @@ class Recorder:
     def __init__(self, have=False):
         self.cmds = []
         self.have = have
+        self.sent = {}  # what's in the uploaded archive: name -> bytes
 
     answer = None  # cmd -> captured output, if set
 
     def __call__(self, cmd, capture_output=False, text=False):
         self.cmds.append(cmd)
+        if cmd[0] == "scp":
+            with tarfile.open(cmd[1]) as tar:
+                self.sent = {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}
         out = ("have" if self.have else "need") + "\n" if capture_output else ""
         if capture_output and self.answer:
             out = self.answer(cmd)
@@ -486,67 +493,51 @@ class UploadTest(DeployCase):
         self.assertEqual(self.rec.cmds, [], kw)
         self.assertIn("Not uploading", str(e.exception))
 
+    def test_three_connections(self):
+        """Ask, send, publish: each connection may ask for the key's passphrase."""
+        for have in (False, True):
+            cmds, _, _ = self.upload(have)
+            self.assertEqual([c[0] for c in cmds], ["ssh", "scp", "ssh"])
+            self.assertEqual(cmds[1][-1], "user@host:public_html/site/deploy.tgz.part")
+
     def test_order_never_shows_a_half_published_site(self):
         cmds, version, names = self.upload()
-        flat = [" ".join(c) for c in cmds]
-        idx = lambda pat: next(i for i, c in enumerate(flat) if re.search(pat, c))
-        data_part = idx(rf"scp -r -q .*{version} user@host:public_html/site/data/build/{version}\.part")
-        data_mv = idx(rf"mv public_html/site/data/build/{version}\.part")
-        hashed = idx(re.escape(names["style.css"]))
-        modules = idx(r"scp -r -q .*js user@host:public_html/site/$")
-        self.assertEqual(flat[modules + 1], "ssh user@host chmod -R u=rwX,go=rX public_html/site/js")
-        swap = idx(r"mv public_html/site/data/build/home\.json\.part .* && mv public_html/site/index\.html\.part")
-        pages = idx(r"scp -q .*artist\.tar user@host:public_html/site/artist\.tar\.part$")
-        unpack = idx(r"tar -xf public_html/site/artist\.tar\.part -C public_html/site/artist\.part")
-        self.assertIn("chmod -R u=rwX,go=rX public_html/site/artist.part", flat[unpack])
-        self.assertLess(modules, pages)  # the artist pages load this deploy's code
-        self.assertLess(pages, unpack)
-        self.assertLess(unpack, swap)
-        manifest = idx(r"scp -q .*cards\.txt user@host:public_html/site/cards\.txt\.part$")
-        new_cards = idx(r"scp -q .*cards\.tar user@host:public_html/site/cards\.tar\.part$")
-        self.assertIn("tar -xf public_html/site/cards.tar.part -C public_html/site/cards", flat[new_cards + 1])
-        self.assertLess(manifest, swap)
-        self.assertLess(new_cards, pages)  # an artist page never points at an image not there yet
-        prune = "(cd public_html/site/cards && ls | grep -vxF -f ../cards.txt.part | xargs -r rm -f --)"
-        self.assertIn(prune, flat[swap])
-        self.assertLess(flat[swap].index("mv public_html/site/artist.part public_html/site/artist"),
-                        flat[swap].index(prune))
-        steps = flat[swap].split(" && ")
-        self.assertLess(steps.index("mv public_html/site/index.html.part public_html/site/index.html"),
-                        steps.index("mv public_html/site/artist.part public_html/site/artist"))
-        self.assertLess(data_part, data_mv)
-        self.assertLess(data_mv, hashed)
-        self.assertLess(hashed, swap)
-        self.assertLess(modules, swap)
-        group_pages = idx(r"scp -q .*pages\.tar user@host:public_html/site/pages\.tar\.part$")
-        self.assertIn("tar -xf public_html/site/pages.tar.part -C public_html/site/pages.part", flat[group_pages + 1])
-        self.assertLess(new_cards, group_pages)
-        self.assertLess(group_pages, swap)
-        self.assertLess(steps.index("mv public_html/site/index.html.part public_html/site/index.html"),
-                        steps.index("mv public_html/site/pages.part public_html/site/pages"))
-        self.assertLess(flat[swap].index("mv public_html/site/pages.part public_html/site/pages"),
-                        flat[swap].index(prune))
-        self.assertIn(f"head -n -{deploy.KEEP_VERSIONS}", flat[swap])
-        self.assertIn("-path 'public_html/site/fonts/*.woff2'", flat[swap])  # old hashed fonts go too
-        if names.get("fonts/syne-latin.woff2"):
-            self.assertLess(idx(r"scp -r -q .*fonts user@host:public_html/site/$"), swap)
-        self.assertTrue(all(c[0] in ("ssh", "scp") for c in cmds))
+        script = cmds[-1][2]
+        site, stage = "public_html/site", "public_html/site/deploy.part"
+        order = [
+            f"rm -rf {stage} && mkdir {stage}",  # left by an interrupted deploy
+            f"tar -xzmf {site}/deploy.tgz.part -C {stage}",
+            f"gzip -dr {stage}/json",
+            f"chmod -R u=rwX,go=rX {stage}",
+            f"mv {stage}/data {site}/data/build/{version}",
+            f"mv {stage}/{names['style.css']} {site}/{names['style.css']}",
+            f"cp -r {stage}/js/. {site}/js/",
+            f"cp -r {stage}/fonts/. {site}/fonts/",
+            f"cp -r {stage}/cards/. {site}/cards/",
+            deploy.retire_live(site),
+            f"mv {stage}/home.json {site}/data/build/home.json",
+            f"mv {stage}/index.html {site}/index.html",
+            f"mv {stage}/artist {site}/artist",
+            f"mv {stage}/pages {site}/pages",
+            f"(cd {site}/cards && ls | grep -vxF -f ../deploy.part/cards.txt | xargs -r rm -f --)",
+            f"&& rm -rf {stage} &&",
+            f"head -n -{deploy.KEEP_VERSIONS}",
+        ]
+        for step in order:
+            self.assertEqual(script.count(step), 1, step)
+        self.assertEqual(order, sorted(order, key=script.index))
 
-    def test_leftover_part_folder_is_cleared_before_uploading(self):
-        """An interrupted upload leaves <version>.part: it goes before the new copy."""
-        cmds, version, _ = self.upload()
-        flat = [" ".join(c) for c in cmds]
-        part = f"ssh user@host rm -rf public_html/site/data/build/{version}.part"
-        clear = next(i for i, c in enumerate(flat) if c == part)
-        copy = next(i for i, c in enumerate(flat) if c.startswith("scp -r -q") and c.endswith(f"{version}.part"))
-        self.assertLess(clear, copy)
-
-    def test_fonts_are_uploaded_and_made_readable(self):
-        cmds, _, names = self.upload()
-        flat = [" ".join(c) for c in cmds]
-        self.assertTrue(any(n.startswith("fonts/") for n in names), "the site has self-hosted fonts")
-        copy = next(i for i, c in enumerate(flat) if re.search(r"^scp -r -q .*fonts user@host:public_html/site/$", c))
-        self.assertEqual(flat[copy + 1], "ssh user@host chmod -R u=rwX,go=rX public_html/site/fonts")
+    def test_archive_holds_the_site_with_data_as_gz_only(self):
+        _, version, names = self.upload()
+        sent = self.rec.sent
+        dist = {p.relative_to(deploy.DIST).as_posix(): p.read_bytes()
+                for p in deploy.DIST.rglob("*") if p.is_file()}
+        folder = f"data/build/{version}/"
+        expected = {("data/" + n[len(folder):] if n.startswith(folder) else n): d for n, d in dist.items()
+                    if not (n.startswith(folder) and n.endswith(".json"))}
+        expected["home.json"] = expected.pop("data/build/home.json")
+        expected["cards.txt"] = "".join(n + "\n" for n in sorted(set(names["cards"].values()))).encode()
+        self.assertEqual(sent, expected)
 
     def test_cleanup_only_removes_week_old_hashed_files(self):
         """The cleanup runs find -delete on the host: it must never reach the live page,
@@ -572,41 +563,42 @@ class UploadTest(DeployCase):
         """Pages are cached for up to a day: what the live page uses is marked as changed
         now, before the new page goes in, so the cleanup keeps it a week from today."""
         cmds, _, _ = self.upload()
-        swap = next(c[2] for c in cmds if "mv public_html/site/index.html.part" in " ".join(c))
+        swap = cmds[-1][2]
         retire = deploy.retire_live("public_html/site")
-        self.assertTrue(swap.startswith(retire + " && "))  # first, before the new page goes in
+        self.assertLess(swap.index(retire), swap.index("/index.html public_html/site/index.html"))
         self.assertIn("touch -c", retire)  # never creates what's missing
         for ref in ("js/0123456789", "style.0123456789.css", "data/build/20261221T111604"):
             self.assertRegex(ref, deploy.LIVE_REFS)
 
     def test_existing_data_folder_gets_its_home_json(self):
         """A data folder uploaded before pages pinned the version lacks the home.json the
-        new page loads: it goes in before the page does."""
+        new page loads: it goes in before the page does. The rest isn't sent again."""
         cmds, version, _ = self.upload(have=True)
-        flat = [" ".join(c) for c in cmds]
-        copy = next(i for i, c in enumerate(flat) if c.endswith(f"user@host:public_html/site/data/build/{version}/"))
-        self.assertIn(f"{version}{os.sep}home.json ", flat[copy])
-        swap = next(i for i, c in enumerate(flat) if "mv public_html/site/index.html.part" in c)
-        self.assertLess(copy, swap)
+        self.assertEqual([n for n in self.rec.sent if n.startswith("data/")], ["data/home.json.gz"])
+        script = cmds[-1][2]
+        copy = script.index(f"/data/home.json.gz public_html/site/data/build/{version}/")
+        self.assertLess(copy, script.index("/index.html public_html/site/index.html"))
+        self.assertNotIn("mv public_html/site/deploy.part/data public_html", script)
 
     def test_only_cards_the_host_lacks_are_uploaded(self):
         _, names = self.assemble()
-        have = sorted(names["cards"].values())[:-2]
+        cards = sorted(names["cards"].values())
         rec = Recorder()
-        rec.answer = lambda cmd: "\n".join(have) + "\n" if cmd[-1].endswith("ls public_html/site/cards") else "need\n"
+        rec.answer = lambda cmd: "\n".join(["need", *cards[:-2]]) + "\n"
         with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
-                mock.patch.object(deploy.subprocess, "run", rec), contextlib.redirect_stdout(io.StringIO()), \
-                mock.patch.object(deploy.tarfile, "open", wraps=deploy.tarfile.open) as tar_open:
-            sent = []
-            real_add = deploy.tarfile.TarFile.add
+                mock.patch.object(deploy.subprocess, "run", rec), contextlib.redirect_stdout(io.StringIO()):
+            deploy.upload("user@host", "public_html/site", self.version, names)
+        self.assertEqual(sorted(n for n in rec.sent if n.startswith("cards/")), [f"cards/{n}" for n in cards[-2:]])
 
-            def spy(self, path, arcname=None, *a, **k):
-                sent.append((Path(self.name).name, arcname))
-                return real_add(self, path, arcname, *a, **k)
-            with mock.patch.object(deploy.tarfile.TarFile, "add", spy):
-                deploy.upload("user@host", "public_html/site", self.version, names)
-        self.assertTrue(tar_open.called)
-        self.assertEqual(sorted(a for t, a in sent if t == "cards.tar"), sorted(names["cards"].values())[-2:])
+    def test_an_unclear_answer_stops_the_upload(self):
+        built, names = self.assemble()
+        rec = Recorder()
+        rec.answer = lambda cmd: "Welcome\n"
+        with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
+                mock.patch.object(deploy.subprocess, "run", rec), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(Abort):
+            deploy.upload("user@host", "public_html/site", built, names)
+        self.assertEqual(len(rec.cmds), 1)
 
     def test_cards_message_tells_changed_from_new(self):
         folder = deploy.DIST / "cards"
@@ -618,10 +610,6 @@ class UploadTest(DeployCase):
                          "share cards: uploading 2 of 3 (2.0 MB): 1 changed, 1 new; 1 already on the host")
         self.assertEqual(deploy.cards_message([], have, 3),
                          "share cards: uploading 0 of 3 (0.0 MB): 0 changed, 0 new; 3 already on the host")
-
-    def test_existing_data_folder_is_not_reuploaded(self):
-        cmds, version, _ = self.upload(have=True)
-        self.assertFalse(any(f"{version}.part" in " ".join(c) for c in cmds))
 
     def test_remote_folder_is_checked(self):
         """Review S4: the folder goes unquoted into rm -rf and find -delete on the host."""
@@ -710,6 +698,91 @@ class UploadTest(DeployCase):
             with self.assertRaises(SystemExit):
                 deploy.main()
         up.assert_not_called()
+
+
+def find_bash():
+    """A POSIX shell with the GNU tools the host has. On Windows, Git's: the bash on the
+    PATH may be WSL's, which sees other paths."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA", "") + r"\Programs"):
+        if base and (path := Path(base) / "Git" / "bin" / "bash.exe").is_file():
+            return str(path)
+    return None
+
+
+@unittest.skipUnless(find_bash(), "needs bash (Git for Windows has it)")
+class HostTest(DeployCase):
+    """The remote commands really run, in a local folder standing in for the host's home."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.w / "home"
+        self.home.mkdir()
+        self.site = self.home / "public_html" / "site"
+        self.bash, self.real_run = find_bash(), subprocess.run
+        self.damage = False
+
+    def host(self, cmd, capture_output=False, text=False):
+        if cmd[0] == "scp":
+            data = Path(cmd[1]).read_bytes()
+            (self.home / cmd[2].split(":", 1)[1]).write_bytes(data[:len(data) // 2] if self.damage else data)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        return self.real_run([self.bash, "-c", cmd[2]], cwd=self.home, capture_output=True, text=True,
+                             env={**os.environ, "HOME": str(self.home)})
+
+    def publish(self):
+        version, names = self.assemble()
+        with mock.patch.object(deploy.shutil, "which", side_effect=lambda n: n), \
+                mock.patch.object(deploy.subprocess, "run", self.host), \
+                contextlib.redirect_stdout(io.StringIO()):
+            deploy.upload("user@host", "public_html/site", version, names)
+        return version, names
+
+    @staticmethod
+    def files(folder):
+        return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    def test_the_host_ends_up_with_dist(self):
+        self.publish()
+        self.assertEqual(self.files(self.site), self.files(deploy.DIST))
+        self.publish()  # again, with the data and images there already
+        self.assertEqual(self.files(self.site), self.files(deploy.DIST))
+
+    def test_a_new_deploy_replaces_pages_and_cards_and_keeps_live_files(self):
+        _, names = self.publish()
+        (self.site / "artist" / "gone.html").write_text("old")
+        (self.site / "cards" / "-gone.0123456789.png").write_bytes(b"old")
+        (self.site / "deploy.part").mkdir()  # an interrupted deploy
+        (self.site / "deploy.part" / "junk").write_text("x")
+        long_ago = 1_600_000_000
+        old_js = self.site / names["js"]
+        unused_js = self.site / "js" / "0123456789"
+        unused_js.mkdir()
+        for path in (old_js, unused_js):
+            os.utime(path, (long_ago, long_ago))
+        main = deploy.SITE / "js" / "main.js"
+        main.write_text(main.read_text(encoding="utf-8") + "\nexport const changed = 1;\n", encoding="utf-8")
+        _, names = self.publish()
+        now = self.files(self.site)
+        dist = self.files(deploy.DIST)
+        self.assertEqual({n: now.get(n) for n in dist}, dist)
+        # Only the modules the last page used are left over: cached pages still load them.
+        extra = set(now) - set(dist)
+        self.assertTrue(extra)
+        self.assertEqual({n.rsplit("/", 1)[0] for n in extra}, {old_js.relative_to(self.site).as_posix()})
+        self.assertFalse(unused_js.exists())
+
+    def test_a_damaged_archive_changes_nothing_live(self):
+        self.publish()
+        before = self.files(self.site)
+        page = deploy.SITE / "index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace("</body>", "<p>new</p></body>"), encoding="utf-8")
+        self.damage = True
+        with self.assertRaises(Abort):
+            self.publish()
+        after = {n: d for n, d in self.files(self.site).items() if not n.startswith("deploy.")}
+        self.assertEqual(after, before)
 
 
 class HostingTest(unittest.TestCase):

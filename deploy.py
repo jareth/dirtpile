@@ -33,10 +33,11 @@ What dist/ holds:
                        serves them)
   data/build/home.json  for pages cached from before the version was pinned
 
-Upload order, so a visitor never sees a half-published site: the new data folder
-(uploaded under a temporary name, then renamed), the hashed files, the preview images
-the host doesn't have yet, the artist and group pages (an archive each, unpacked beside
-the live folders), home.json, then index.html and the page folders swapped in. Images no
+The upload is one compressed archive of what the host lacks: the data (only the .gz
+copies, which the host unpacks the .json files from), the hashed files, new preview
+images and all the page copies. The host unpacks it into deploy.part/, then puts it live
+in an order that never shows a visitor a half-published site: the data folder, the
+hashed files and images, home.json, then index.html and the page folders. Images no
 page uses any more are deleted after the swap. Pages are cached for up to a day
 (.htaccess), so before the swap the files the live page uses are marked as retired now
 (retire_live). Afterwards the host keeps the newest two data folders, and drops older
@@ -46,6 +47,7 @@ import argparse
 import gzip
 import hashlib
 import html
+import io
 import json
 import os
 import re
@@ -73,7 +75,7 @@ SITE_URL = "https://dirtpile.au"  # for the artist pages' og:url and canonical l
 SLUG_RE = re.compile(r"[a-z0-9-]+")  # artist pages only for plain slugs (a few start with "-")
 KEEP_VERSIONS = 2  # data folders always kept, newest first, however old
 KEEP_DAYS = 7  # files a live page used stay this long after a deploy replaces them
-PAGE_FOLDERS = ("artist", "pages")  # page copies for link previews, uploaded as archives
+PAGE_FOLDERS = ("artist", "pages")  # page copies for link previews, swapped in whole
 
 # What the published data may contain (build.py, write_site). Anything else stops the
 # deploy: reviewers' names and review text must never reach the public site. Kept apart
@@ -508,84 +510,108 @@ def cards_message(new, have, total):
 
 
 def upload(host, remote, version, names):
+    """Publish dist/ in three connections (each may ask for a passphrase): ask what the
+    host has, send one compressed archive of what it lacks, unpack it and swap it in."""
     ssh, scp = shutil.which("ssh"), shutil.which("scp")
     if not (ssh and scp):
         raise Abort("ssh and scp are needed (Windows: Settings > Optional features > OpenSSH Client)")
     check_upload_inputs(host, remote, version, names["js"])
     data = f"{remote}/data/build"
-    have = run([ssh, host, f"mkdir -p {data} && test -d {data}/{version} && echo have || echo need"],
-               capture=True).strip()
-    if have == "need":
-        print(f"uploading data/build/{version} (about 520 files, with the .gz copies)")
-        run([ssh, host, f"rm -rf {data}/{version}.part"])
-        run([scp, "-r", "-q", str(DIST / "data" / "build" / version), f"{host}:{data}/{version}.part"])
-        # scp from Windows creates folders the web server can't read (403): folders 755,
-        # files 644, before the folder goes live.
-        run([ssh, host, f"chmod -R u=rwX,go=rX {data}/{version}.part && mv {data}/{version}.part {data}/{version}"])
+    answer = run([ssh, host, f"mkdir -p {data} {remote}/cards && "
+                             f"(test -d {data}/{version} && echo have || echo need) && ls {remote}/cards"],
+                 capture=True).split()
+    if not {"have", "need"} & set(answer):
+        raise Abort(f"The host didn't say whether it has data/build/{version}: {' '.join(answer)[:200]!r}")
+    send_data = "need" in answer
+    if not send_data:
+        print(f"data/build/{version} is already on the host")
+    have = set(answer)
+    in_use = sorted(set(names["cards"].values()))
+    new = [n for n in in_use if n not in have]
+    print(cards_message(new, have, len(in_use)))
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "deploy.tgz"
+        pack(archive, version, names, send_data, new, in_use)
+        print(f"uploading {archive.stat().st_size / 1024 / 1024:.1f} MB, in one archive")
+        # Not -q: scp shows its progress.
+        run([scp, str(archive), f"{host}:{remote}/deploy.tgz.part"])
+    run([ssh, host, " && ".join(publish_steps(remote, version, names, send_data))])
+    print(f"published data version {version}")
+
+
+def top_files(names):
+    """Files that go in the site folder itself, besides index.html."""
+    return (names["style.css"], ".htaccess", "robots.txt", "share.png")
+
+
+def pack(archive, version, names, send_data, new_cards, in_use):
+    """Write the upload: a .tar.gz laid out as publish_steps expects.
+
+      data/        the data folder, only the .gz copies: the host makes the .json files
+                   from them. If the host has the folder already, just its home.json.
+      cards/       the preview images the host lacks; cards.txt lists every one in use
+      js/, fonts/, artist/, pages/, index.html, top_files   as in dist/
+      home.json    the one at the top of data/build/
+    """
+    folder = DIST / "data" / "build" / version
+    files = sorted(folder.rglob("*.json.gz"), key=str) if send_data else [folder / "home.json.gz"]
+    with tarfile.open(archive, "w:gz") as tar:
+        for path in files:
+            tar.add(path, arcname=f"data/{path.relative_to(folder).as_posix()}")
+        for name in (*top_files(names), "index.html", "js", "fonts", *PAGE_FOLDERS):
+            if name != "fonts" or (DIST / name).is_dir():
+                tar.add(DIST / name, arcname=name)
+        tar.add(DIST / "data" / "build" / "home.json", arcname="home.json")
+        for n in new_cards:
+            tar.add(DIST / "cards" / n, arcname=f"cards/{n}")
+        listing = "".join(n + "\n" for n in in_use).encode("utf-8")
+        info = tarfile.TarInfo("cards.txt")
+        info.size = len(listing)
+        tar.addfile(info, io.BytesIO(listing))
+
+
+def publish_steps(remote, version, names, send_data):
+    """The remote commands, in order, that unpack the archive and put it live. They run
+    joined by &&, so a failure stops the rest: nothing live is touched until the whole
+    archive has unpacked, and the page goes in only after everything it loads."""
+    data, stage = f"{remote}/data/build", f"{remote}/deploy.part"
+    steps = [
+        # A folder left by an interrupted deploy goes first. tar -m: files date from now,
+        # which the cleanup below goes by.
+        f"rm -rf {stage} && mkdir {stage}",
+        f"tar -xzmf {remote}/deploy.tgz.part -C {stage}",
+        f"rm {remote}/deploy.tgz.part",
+        # The .json beside each .json.gz (not gunzip -k: older hosts' gzip lacks it).
+        f"cp -r {stage}/data {stage}/json && gzip -dr {stage}/json && cp -r {stage}/json/. {stage}/data/",
+        # Archives from Windows carry no useful permissions: folders 755, files 644.
+        f"chmod -R u=rwX,go=rX {stage}",
+    ]
+    if send_data:
+        steps.append(f"mv {stage}/data {data}/{version}")
     else:
         # Uploaded by a deploy from before pages pinned the version: it may lack the
-        # folder's own home.json, which the new page loads. (Missing .gz copies only
-        # mean the host compresses as before.)
-        print(f"data/build/{version} is already on the host")
-        run([scp, "-q", str(DIST / "data" / "build" / version / "home.json"),
-             str(DIST / "data" / "build" / version / "home.json.gz"), f"{host}:{data}/{version}/"])
-    top = [str(DIST / n) for n in (names["style.css"], ".htaccess", "robots.txt", "share.png")]
-    run([scp, "-q"] + top + [f"{host}:{remote}/"])
-    run([scp, "-r", "-q", str(DIST / "js"), f"{host}:{remote}/"])
-    run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/js"])
-    if (DIST / "fonts").is_dir():
-        run([scp, "-r", "-q", str(DIST / "fonts"), f"{host}:{remote}/"])
-        run([ssh, host, f"chmod -R u=rwX,go=rX {remote}/fonts"])
-    # Preview images: named by their content, so only those the host lacks go up, as one
-    # archive straight into the live folder (new names, so nothing live changes). The list
-    # of every image in use goes up too; the rest are deleted after the swap below.
-    in_use = sorted(set(names["cards"].values()))
-    have = set(run([ssh, host, f"mkdir -p {remote}/cards && ls {remote}/cards"], capture=True).split())
-    new = [n for n in in_use if n not in have]
-    with tempfile.TemporaryDirectory() as tmp:
-        manifest = Path(tmp) / "cards.txt"
-        with open(manifest, "w", encoding="utf-8", newline="\n") as f:
-            f.write("".join(n + "\n" for n in in_use))
-        run([scp, "-q", str(manifest), f"{host}:{remote}/cards.txt.part"])
-        print(cards_message(new, have, len(in_use)))
-        if new:
-            archive = Path(tmp) / "cards.tar"
-            with tarfile.open(archive, "w") as tar:
-                for n in new:
-                    tar.add(DIST / "cards" / n, arcname=n)
-            run([scp, "-q", str(archive), f"{host}:{remote}/cards.tar.part"])
-            run([ssh, host, f"tar -xf {remote}/cards.tar.part -C {remote}/cards && rm {remote}/cards.tar.part && "
-                            f"chmod -R u=rwX,go=rX {remote}/cards"])
-    # Artist and group pages: an archive each (thousands of files one by one over scp is
-    # slow), unpacked into <folder>.part beside the live folder, swapped in with
-    # index.html below.
-    for folder in PAGE_FOLDERS:
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / f"{folder}.tar"
-            with tarfile.open(archive, "w") as tar:
-                for path in sorted((DIST / folder).iterdir(), key=str):
-                    tar.add(path, arcname=path.name)
-            run([scp, "-q", str(archive), f"{host}:{remote}/{folder}.tar.part"])
-        run([ssh, host, f"rm -rf {remote}/{folder}.part && mkdir {remote}/{folder}.part && "
-                        f"tar -xf {remote}/{folder}.tar.part -C {remote}/{folder}.part && "
-                        f"rm {remote}/{folder}.tar.part && chmod -R u=rwX,go=rX {remote}/{folder}.part"])
-    # home.json, then index.html: each copied beside the old one, then swapped in.
-    run([scp, "-q", str(DIST / "data" / "build" / "home.json"), f"{host}:{data}/home.json.part"])
-    run([scp, "-q", str(DIST / "index.html"), f"{host}:{remote}/index.html.part"])
-    run([ssh, host, " && ".join([
+        # folder's own home.json, which the new page loads.
+        steps.append(f"cp {stage}/data/home.json {stage}/data/home.json.gz {data}/{version}/")
+    steps += [f"mv {stage}/{n} {remote}/{n}" for n in top_files(names)]
+    # Copied over what's there: the names are hashes, so a file that exists is the same,
+    # and it's dated now. cards/ is missing when the host has every image.
+    steps += [f"(test ! -d {stage}/{d} || (mkdir -p {remote}/{d} && cp -r {stage}/{d}/. {remote}/{d}/ && "
+              f"chmod -R u=rwX,go=rX {remote}/{d}))"
+              for d in ("js", "fonts", "cards")]
+    return steps + [
         retire_live(remote),
-        # Also repairs folders from earlier deploys (an already uploaded data folder is
-        # skipped above): every page file readable, nothing writable by others.
-        f"chmod -R u=rwX,go=rX {remote}/data {remote}/index.html.part {data}/home.json.part",
-        f"mv {data}/home.json.part {data}/home.json",
-        f"mv {remote}/index.html.part {remote}/index.html",
+        # Also repairs folders from earlier deploys: every page file readable, nothing
+        # writable by others.
+        f"chmod -R u=rwX,go=rX {remote}/data",
+        f"mv {stage}/home.json {data}/home.json",
+        f"mv {stage}/index.html {remote}/index.html",
         # The old page folders out, the new ones in: between the two moves an artist or
         # explore URL gets index.html (the generic preview), never an error.
         *(f"rm -rf {remote}/{d}.old && (test ! -d {remote}/{d} || mv {remote}/{d} {remote}/{d}.old) && "
-          f"mv {remote}/{d}.part {remote}/{d} && rm -rf {remote}/{d}.old" for d in PAGE_FOLDERS),
+          f"mv {stage}/{d} {remote}/{d} && rm -rf {remote}/{d}.old" for d in PAGE_FOLDERS),
         # Preview images no page uses now ("--": some slugs start with "-").
-        f"(cd {remote}/cards && ls | grep -vxF -f ../cards.txt.part | xargs -r rm -f --)",
-        f"rm {remote}/cards.txt.part",
+        f"(cd {remote}/cards && ls | grep -vxF -f ../deploy.part/cards.txt | xargs -r rm -f --)",
+        f"rm -rf {stage}",
         # Data folders: the newest two always stay (a page open during a deploy keeps
         # working); older ones once retire_live's mark is a week old.
         f"cd {data} && (ls -d [0-9]*T[0-9]* 2>/dev/null | sort | head -n -{KEEP_VERSIONS} | "
@@ -596,8 +622,7 @@ def upload(host, remote, version, names):
         # Module folders from earlier deploys; never this deploy's, however old it is.
         f"find {remote}/js -mindepth 1 -maxdepth 1 -type d ! -name {names['js'][3:]} -mtime +{KEEP_DAYS} "
         f"-exec rm -rf {{}} +",
-    ])])
-    print(f"published data version {version}")
+    ]
 
 
 # What a live page loads, as the page names it: modules, styles, data (since pinned).
